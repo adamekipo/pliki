@@ -1,0 +1,70 @@
+# Historia sesji
+
+Najnowsze wpisy znajdują się na samej górze pliku.
+Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`); starszych wpisów szukaj wyłącznie w razie potrzeby.
+
+<!-- wpisy: najnowsze u góry -->
+
+## 2026-12-23 16:32 +0100 — Codex
+<!-- session-id: 4a67b1ab-7f4e-462d-a4e4-fb6f308fc4ec -->
+- Cel: Boczne przyciski myszy i zamknięcie sesji
+- Rezultat: Wstecz i Dalej w historii folderów. Pliki.exe zaktualizowany, sesja zakończona.
+- Zmiany: src/main.rs, src/smoke.rs, Pliki.exe, PROJECT_STATE.md, SESSION_HISTORY.md
+- Weryfikacja: check.ps1 i test okna release OK. XBUTTON1 na liście, XBUTTON2 w drzewie, zaznaczenie OK. 5000 plików 465/329/305 ms. EXE zgodny, zestaw posprzątany.
+- Otwarte / następny krok: Ocena na fizycznej myszy użytkownika.
+
+## 2026-12-23 16:26 +0100 — Codex
+<!-- session-id: 4fc65186-d2fc-4d47-8bdd-51515f22e05b -->
+- Cel: Zmniejszyć tylko czcionkę lewego panelu
+- Rezultat: Drzewo 13 zamiast 15 px przy 96 DPI, reszta bez zmian
+- Zmiany: src/main.rs, Pliki.exe, PROJECT_STATE.md, SESSION_HISTORY.md
+- Weryfikacja: check.ps1 OK, release OK, zgodność EXE potwierdzona
+- Otwarte / następny krok: Ocena czytelności po ponownym uruchomieniu
+
+## 2026-12-23 16:23 +0100 — Codex
+<!-- session-id: explorer-menu-012-20261223 -->
+- Cel: Rozwijanie bieżącej ścieżki w drzewie, sama ikona gwiazdki i własne szybkie menu
+- Rezultat: Pliki.exe 0.1.2 release, drzewo wczytywane w tle, menu dla elementów i tła folderu, Shift + prawy klik pozostawia dostęp do menu Windows.
+- Zmiany: Cargo.toml, Cargo.lock, src/sidebar.rs, src/menu.rs, src/main.rs, src/smoke.rs, docs/prototyp.md, TECH_STACK.md, PROJECT_STATE.md, SESSION_HISTORY.md
+- Weryfikacja: tools/check.ps1 oraz test okna release OK. Własne menu zbudowane po komunikatach myszy dla tła i zaznaczenia, nawigacja drzewa i powrót OK, kolizja nazw nowych folderów OK. 5000 plików do pierwszej nazwy 446/328/314 ms. Pliki.exe zgodny z kompilacją, zestaw posprzątano.
+- Otwarte / następny krok: Testy ręczne prowadzi użytkownik. Nie wykonano wszystkich akcji menu, w tym 7-Zip i usuwania. Obserwować wydajność przy bardzo dużych gałęziach.
+
+## 2026-12-23 16:04 +0100 — Codex
+<!-- session-id: explorer-places-011-20261223 -->
+- Cel: Własne ulubione i ostatnie pliki oraz foldery od najnowszych, limit 50
+- Rezultat: Pliki.exe 0.1.1 release. Przełącznik gwiazdki, zapis JSON w profilu, osobna lista Ostatnie, historia Windows i wizyty lokalne, kolumna długości.
+- Zmiany: Cargo.toml, Cargo.lock, src/main.rs, src/shell.rs, src/sidebar.rs, src/places.rs, src/recent.rs, src/smoke.rs, docs/prototyp.md, TECH_STACK.md, PROJECT_STATE.md, SESSION_HISTORY.md
+- Weryfikacja: tools/check.ps1 oraz test okna release OK. Ulubione, testowy skrót .lnk, kolejność, limit 50, brak duplikatów, kolumna długości, zaznaczenie i szybki powrót OK. 5000 plików do pierwszej nazwy 177/196/179 ms. Pliki.exe zgodny z kompilacją, dane testowe posprzątane.
+- Otwarte / następny krok: Testy ręczne prowadzi użytkownik. Historia aplikacji zewnętrznych zależy od Windows. Zebrać uwagi o rzeczywistych multimediach i 7-Zip.
+
+## 2026-12-23 15:53 +0100 — Codex
+<!-- session-id: explorer-native-01-20261223 -->
+- Cel: Zbudować szybki klikalny prototyp eksploratora w Rust na Windows 10
+- Rezultat: Pliki.exe 0.1.0 release, 207 KiB. GUI Win32 przez windows-rs i IExplorerBrowser. Wybór dysku, ścieżka, drzewo, szczegóły, miniatury, powrót z zaznaczeniem.
+- Zmiany: Cargo.toml, Cargo.lock, build.rs, app.manifest, src, .gitignore, tools/rust-env.ps1, docs/prototyp.md, TECH_STACK.md, PROJECT_STATE.md, SESSION_HISTORY.md. Lokalny Rust w .tools.
+- Weryfikacja: tools/check.ps1 OK. Test okna release na Windows 10 OK, w tym dysk, adres, skalowanie, polska nazwa, Backspace i Wyżej. 5000 plików do pierwszej nazwy w IFolderView2, bez pomiaru monitora, 203/214/198 ms w końcowej serii. Szybki powrót i pusty folder OK. Zestaw posprzątano.
+- Otwarte / następny krok: Uwagi użytkownika, dwuklik myszą zasłonięty innym oknem, kolizje, menu 7-Zip, metadane i przypięte foldery Windows.
+
+## 2026-12-23 15:37 +0100 — Codex
+<!-- session-id: explorer-agent-tools-20261223 -->
+- Cel: Wdrożyć uzgodnione usprawnienia dla agentów
+- Rezultat: Gotowe skrypty kontekstu, danych testowych i sprawdzania Rust oraz scenariusze prototypu.
+- Zmiany: AGENTS.md, SOURCE_INDEX.md, TECH_STACK.md, PROJECT_STATE.md, SESSION_HISTORY.md, docs/prototyp.md, tools/session_context.py, tools/test_workspace.ps1, tools/check.ps1
+- Weryfikacja: Odczyt UTF-8 spoza projektu, tworzenie i sprzątanie obu zestawów, 5000 plików, odmowa sprzątania obcej ścieżki, brak manifestu i test kolejności oraz błędów z zastępnikiem Cargo.
+- Otwarte / następny krok: Wybrać GUI, zainicjalizować projekt Cargo i zweryfikować prototyp na Windows 10.
+
+## 2026-12-23 15:34 +0100 — Codex
+<!-- session-id: explorer-agent-review-20261223 -->
+- Cel: Przegląd automatyzacji agentów dla osobistego eksploratora Windows 10 w Rust
+- Rezultat: Ustalono kontekst projektu i zaproponowano usprawnienia pracy agentów.
+- Zmiany: PROJECT_STATE.md, SESSION_HISTORY.md
+- Weryfikacja: Sprawdzono instrukcje, odsyłacze agentów, indeks, stack, zawartość katalogu tools, kod i pomoc skryptu historii.
+- Otwarte / następny krok: Uzgodnić zakres pierwszej wersji i wybrać GUI do prototypu.
+
+## 2026-09-24 12:00 +0200 — Inicjalizacja
+<!-- session-id: initial-setup -->
+- Cel: Inicjalizacja uniwersalnej pamięci projektu dla agentów AI
+- Rezultat: Przygotowano uniwersalny zestaw plików startowych (instrukcje, stan, stack, indeks źródeł, historia sesji).
+- Zmiany: AGENTS.md, CLAUDE.md, GEMINI.md, PROJECT_STATE.md, TECH_STACK.md, SOURCE_INDEX.md, SESSION_HISTORY.md, tools/record_session.py
+- Weryfikacja: Zweryfikowano uniwersalność konfiguracji, brak powiązań z konkretnym projektem oraz działanie skryptu rejestracji sesji.
+- Otwarte / następny krok: Rozpoczęcie prac nad pierwszym zadaniem w projekcie zgodnie z wytycznymi użytkownika.

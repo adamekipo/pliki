@@ -1,0 +1,429 @@
+use crate::{
+    places,
+    shell::{PC, take_string},
+};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    env, fs,
+    os::windows::fs::MetadataExt,
+    path::{Path, PathBuf},
+    sync::mpsc,
+};
+pub const RECENT: &str = "Ostatnie";
+pub const BRANCH_READY: u32 = WM_APP + 6;
+pub const BRANCH_TIMER: usize = 2;
+const BATCH: usize = 256;
+use windows::{
+    Win32::{
+        Foundation::*,
+        Storage::FileSystem::*,
+        UI::{Controls::*, Shell::*, WindowsAndMessaging::*},
+    },
+    core::{HSTRING, PCWSTR, PWSTR, w},
+};
+
+fn letters(mask: u32) -> impl Iterator<Item = String> {
+    (b'A'..=b'Z')
+        .filter(move |&letter| mask & (1 << (letter - b'A')) != 0)
+        .map(|letter| format!("{}:\\", letter as char))
+}
+
+fn dropbox() -> Option<String> {
+    for var in ["LOCALAPPDATA", "APPDATA"] {
+        let Some(dir) = env::var_os(var) else {
+            continue;
+        };
+        let Ok(raw) = fs::read(PathBuf::from(dir).join("Dropbox/info.json")) else {
+            continue;
+        };
+        let Ok(data) = serde_json::from_slice::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        for account in ["personal", "business"] {
+            if let Some(path) = data[account]["path"].as_str() {
+                return Some(path.into());
+            }
+        }
+    }
+    let dir = PathBuf::from(env::var_os("USERPROFILE")?).join("Dropbox");
+    dir.is_dir().then(|| dir.to_string_lossy().into_owned())
+}
+
+fn send(hwnd: HWND, msg: u32, w: usize, l: isize) -> isize {
+    unsafe { SendMessageW(hwnd, msg, Some(WPARAM(w)), Some(LPARAM(l))).0 }
+}
+
+pub struct Sidebar {
+    pub hwnd: HWND,
+    paths: RefCell<Vec<(HTREEITEM, String)>>,
+    fav: HTREEITEM,
+    fixed: usize,
+    drives: HTREEITEM,
+    branches: RefCell<HashMap<String, HTREEITEM>>,
+    locations: RefCell<HashMap<isize, String>>,
+    requested: RefCell<HashSet<isize>>,
+    sender: mpsc::Sender<Contents>,
+    receiver: mpsc::Receiver<Contents>,
+    folder_icon: i32,
+}
+
+struct Contents {
+    id: isize,
+    path: String,
+    children: Vec<String>,
+    batched: bool,
+}
+
+fn key(path: &str) -> String {
+    path.trim_end_matches('\\').to_lowercase()
+}
+
+fn subfolders(path: &str) -> Vec<String> {
+    let Ok(items) = fs::read_dir(path) else {
+        return Vec::new();
+    };
+    items
+        .flatten()
+        .filter_map(|entry| {
+            let flags = entry.metadata().ok()?.file_attributes();
+            if flags & FILE_ATTRIBUTE_DIRECTORY.0 == 0
+                || flags & (FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_SYSTEM.0) != 0
+            {
+                return None;
+            }
+            entry.path().into_os_string().into_string().ok()
+        })
+        .collect()
+}
+
+impl Sidebar {
+    pub fn new(hwnd: HWND, scale: i32) -> Self {
+        unsafe {
+            let _ = SetWindowTheme(hwnd, w!("Explorer"), PCWSTR::null());
+            send(hwnd, TVM_SETITEMHEIGHT, (32 * scale / 96) as usize, 0);
+            let mut info = SHFILEINFOW::default();
+            let list = SHGetFileInfoW(
+                w!("folder"),
+                FILE_ATTRIBUTE_DIRECTORY,
+                Some(&mut info),
+                size_of::<SHFILEINFOW>() as u32,
+                SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES,
+            );
+            send(hwnd, TVM_SETIMAGELIST, 0, list as isize);
+            send(
+                hwnd,
+                TVM_SETEXTENDEDSTYLE,
+                TVS_EX_DOUBLEBUFFER as usize,
+                TVS_EX_DOUBLEBUFFER as isize,
+            );
+            let (sender, receiver) = mpsc::channel();
+            let mut bar = Self {
+                hwnd,
+                paths: RefCell::default(),
+                fav: HTREEITEM(0),
+                fixed: 0,
+                drives: HTREEITEM(0),
+                branches: RefCell::default(),
+                locations: RefCell::default(),
+                requested: RefCell::default(),
+                sender,
+                receiver,
+                folder_icon: info.iIcon,
+            };
+            bar.fav = bar.add(TVI_ROOT, "Ulubione", String::new(), SIID_FOLDER);
+            bar.add(TVI_ROOT, RECENT, RECENT.into(), SIID_DOCNOASSOC);
+            let shortcuts = bar.add(TVI_ROOT, "Foldery", String::new(), SIID_FOLDER);
+            for (name, id) in [
+                ("Pulpit", FOLDERID_Desktop),
+                ("Pobrane", FOLDERID_Downloads),
+                ("Dokumenty", FOLDERID_Documents),
+                ("Obrazy", FOLDERID_Pictures),
+            ] {
+                if let Ok(path) = SHGetKnownFolderPath(&id, KF_FLAG_DONT_VERIFY, None) {
+                    bar.add(shortcuts, name, take_string(path), SIID_FOLDER);
+                }
+            }
+            if let Some(path) = dropbox() {
+                bar.add(shortcuts, "Dropbox", path, SIID_FOLDER);
+            }
+            send(hwnd, TVM_EXPAND, TVE_EXPAND.0 as usize, shortcuts.0);
+            let pc = bar.add(TVI_ROOT, "Dyski", PC.into(), SIID_DESKTOPPC);
+            bar.drives = pc;
+            for root in letters(GetLogicalDrives()) {
+                bar.branch(pc, &root);
+            }
+            send(hwnd, TVM_EXPAND, TVE_EXPAND.0 as usize, pc.0);
+            bar.fixed = bar.paths.borrow().len();
+            bar.update_favorites(places::favorites());
+            bar
+        }
+    }
+
+    fn add(&self, parent: HTREEITEM, name: &str, path: String, icon: SHSTOCKICONID) -> HTREEITEM {
+        unsafe {
+            let mut stock = SHSTOCKICONINFO {
+                cbSize: size_of::<SHSTOCKICONINFO>() as u32,
+                ..Default::default()
+            };
+            let _ = SHGetStockIconInfo(icon, SHGSI_SYSICONINDEX, &mut stock);
+            let id = self.insert(parent, name, stock.iSysImageIndex, false);
+            self.paths.borrow_mut().push((id, path));
+            id
+        }
+    }
+
+    fn insert(&self, parent: HTREEITEM, name: &str, icon: i32, expandable: bool) -> HTREEITEM {
+        let text = HSTRING::from(name);
+        let mut item = TVITEMW {
+            mask: TVIF_TEXT | TVIF_IMAGE | TVIF_SELECTEDIMAGE,
+            pszText: PWSTR(text.as_ptr().cast_mut()),
+            iImage: icon,
+            iSelectedImage: icon,
+            ..Default::default()
+        };
+        if expandable {
+            item.mask |= TVIF_CHILDREN;
+            item.cChildren = TVITEMEXW_CHILDREN(1);
+        }
+        if parent == TVI_ROOT {
+            item.mask |= TVIF_STATE;
+            item.state = TVIS_BOLD;
+            item.stateMask = TVIS_BOLD;
+        }
+        let insert = TVINSERTSTRUCTW {
+            hParent: parent,
+            // TVI_LAST walks all existing siblings for each insertion.
+            hInsertAfter: if expandable && parent != self.drives {
+                TVI_FIRST
+            } else {
+                TVI_LAST
+            },
+            Anonymous: TVINSERTSTRUCTW_0 { item },
+        };
+        HTREEITEM(send(
+            self.hwnd,
+            TVM_INSERTITEMW,
+            0,
+            &insert as *const _ as isize,
+        ))
+    }
+
+    fn branch(&self, parent: HTREEITEM, path: &str) -> HTREEITEM {
+        let normalized = key(path);
+        if let Some(id) = self.branches.borrow().get(&normalized) {
+            return *id;
+        }
+        let id = if parent == self.drives {
+            let mut stock = SHSTOCKICONINFO {
+                cbSize: size_of::<SHSTOCKICONINFO>() as u32,
+                ..Default::default()
+            };
+            unsafe {
+                let _ = SHGetStockIconInfo(SIID_DRIVEFIXED, SHGSI_SYSICONINDEX, &mut stock);
+            }
+            self.insert(
+                parent,
+                &format!("Dysk {}", path.trim_end_matches('\\')),
+                stock.iSysImageIndex,
+                true,
+            )
+        } else {
+            self.insert(parent, places::label(path), self.folder_icon, true)
+        };
+        self.branches.borrow_mut().insert(normalized, id);
+        self.locations.borrow_mut().insert(id.0, path.into());
+        id
+    }
+
+    pub fn expand(&self, item: HTREEITEM) {
+        let Some(path) = self.locations.borrow().get(&item.0).cloned() else {
+            return;
+        };
+        if !self.requested.borrow_mut().insert(item.0) {
+            return;
+        }
+        let sender = self.sender.clone();
+        let parent = unsafe { GetParent(self.hwnd) }.unwrap_or_default().0 as usize;
+        std::thread::spawn(move || {
+            let mut children = subfolders(&path);
+            let batched = children.len() > BATCH;
+            if batched {
+                children.sort_by_cached_key(|path| places::label(path).to_lowercase());
+            }
+            if sender
+                .send(Contents {
+                    id: item.0,
+                    path,
+                    children,
+                    batched,
+                })
+                .is_ok()
+            {
+                unsafe {
+                    let _ = PostMessageW(
+                        Some(HWND(parent as *mut _)),
+                        BRANCH_READY,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
+                }
+            }
+        });
+    }
+
+    pub fn ready(&self, window: HWND) {
+        while let Ok(Contents {
+            id,
+            path,
+            mut children,
+            batched,
+        }) = self.receiver.try_recv()
+        {
+            if self.locations.borrow().get(&id) != Some(&path) {
+                continue;
+            }
+            let parent = HTREEITEM(id);
+            send(self.hwnd, WM_SETREDRAW, 0, 0);
+            // Insert a bounded number per turn so input and paints can run
+            // between batches, even for thousands of sibling directories.
+            let start = children.len().saturating_sub(BATCH);
+            for child in children.drain(start..).rev() {
+                self.branch(parent, &child);
+            }
+            if !batched {
+                send(self.hwnd, TVM_SORTCHILDREN, 0, id);
+            }
+            let has_children = send(self.hwnd, TVM_GETNEXTITEM, TVGN_CHILD as usize, id) != 0;
+            let item = TVITEMW {
+                mask: TVIF_CHILDREN,
+                hItem: parent,
+                cChildren: TVITEMEXW_CHILDREN(has_children as i32),
+                ..Default::default()
+            };
+            send(self.hwnd, TVM_SETITEMW, 0, &item as *const _ as isize);
+            let current = send(self.hwnd, TVM_GETNEXTITEM, TVGN_CARET as usize, 0);
+            if has_children && current == id {
+                send(self.hwnd, TVM_EXPAND, TVE_EXPAND.0 as usize, id);
+            }
+            send(self.hwnd, WM_SETREDRAW, 1, 0);
+            if current != 0 {
+                send(self.hwnd, TVM_ENSUREVISIBLE, 0, current);
+            }
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+            }
+            if !children.is_empty() {
+                let _ = self.sender.send(Contents {
+                    id,
+                    path,
+                    children,
+                    batched,
+                });
+                unsafe {
+                    SetTimer(Some(window), BRANCH_TIMER, 10, None);
+                }
+                break;
+            }
+        }
+    }
+    pub fn refresh(&self, path: &str) {
+        send(self.hwnd, WM_SETREDRAW, 0, 0);
+        loop {
+            let child = send(
+                self.hwnd,
+                TVM_GETNEXTITEM,
+                TVGN_CHILD as usize,
+                self.drives.0,
+            );
+            if child == 0 {
+                break;
+            }
+            send(self.hwnd, TVM_DELETEITEM, 0, child);
+        }
+        self.locations.borrow_mut().clear();
+        self.branches.borrow_mut().clear();
+        self.requested.borrow_mut().clear();
+        for root in letters(unsafe { GetLogicalDrives() }) {
+            self.branch(self.drives, &root);
+        }
+        send(self.hwnd, TVM_EXPAND, TVE_EXPAND.0 as usize, self.drives.0);
+        send(self.hwnd, WM_SETREDRAW, 1, 0);
+        self.mark(path);
+    }
+    pub fn update_favorites(&self, paths: Vec<String>) {
+        let old = self.paths.borrow_mut().split_off(self.fixed);
+        for (h, _) in old {
+            send(self.hwnd, TVM_DELETEITEM, 0, h.0);
+        }
+        for path in paths {
+            let label = places::label(&path).to_owned();
+            self.add(self.fav, &label, path, SIID_FOLDER);
+        }
+        send(self.hwnd, TVM_EXPAND, TVE_EXPAND.0 as usize, self.fav.0);
+    }
+    pub fn pinned(&self, path: &str) -> bool {
+        self.paths.borrow()[self.fixed..]
+            .iter()
+            .any(|(_, p)| places::same(p, path))
+    }
+    pub fn selected(&self) -> Option<String> {
+        let id = send(self.hwnd, TVM_GETNEXTITEM, TVGN_CARET as usize, 0);
+        if let Some(path) = self.locations.borrow().get(&id) {
+            return Some(path.clone());
+        }
+        self.paths
+            .borrow()
+            .iter()
+            .find(|(h, p)| h.0 == id && !p.is_empty())
+            .map(|(_, p)| p.clone())
+    }
+    #[cfg(test)]
+    pub fn expanded(&self, path: &str) -> bool {
+        let Some(id) = self.branches.borrow().get(&key(path)).copied() else {
+            return false;
+        };
+        send(
+            self.hwnd,
+            TVM_GETITEMSTATE,
+            id.0 as usize,
+            TVIS_EXPANDED.0 as isize,
+        ) & TVIS_EXPANDED.0 as isize
+            != 0
+    }
+    pub fn mark(&self, path: &str) {
+        let location = Path::new(path);
+        if location.is_absolute() {
+            let mut chain = location.ancestors().collect::<Vec<_>>();
+            chain.reverse();
+            let mut parent = self.drives;
+            for part in chain {
+                let id = self.branch(parent, &part.to_string_lossy());
+                send(self.hwnd, TVM_EXPAND, TVE_EXPAND.0 as usize, parent.0);
+                parent = id;
+            }
+            self.expand(parent);
+            send(self.hwnd, TVM_EXPAND, TVE_EXPAND.0 as usize, parent.0);
+            send(self.hwnd, TVM_SELECTITEM, TVGN_CARET as usize, parent.0);
+            send(self.hwnd, TVM_ENSUREVISIBLE, 0, parent.0);
+            return;
+        }
+        let item = self
+            .paths
+            .borrow()
+            .iter()
+            .rev()
+            .find(|(_, p)| !p.is_empty() && places::same(p, path))
+            .map_or(0, |(h, _)| h.0);
+        send(self.hwnd, TVM_SELECTITEM, TVGN_CARET as usize, item);
+    }
+}
+
+#[test]
+fn drive_mask_uses_only_present_letters() {
+    assert_eq!(letters(0).count(), 0);
+    assert_eq!(
+        letters(0b10100 | (1 << 25)).collect::<Vec<_>>(),
+        [r"C:\", r"E:\", r"Z:\"]
+    );
+}

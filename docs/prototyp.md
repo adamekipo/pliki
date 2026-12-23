@@ -1,0 +1,53 @@
+# Pierwszy prototyp eksploratora
+
+Uruchom `Pliki.exe`. Kliknij dysk po lewej i dwukrotnie kliknij folder na liście. Wróć przyciskiem „Wyżej”, przez Alt+↑ lub Backspace. F6 przenosi do drzewa, w którym działają strzałki i Enter. Ctrl+L zaznacza ścieżkę. Możesz ją skopiować lub wpisać inną i zatwierdzić Enterem.
+
+Drzewo po lewej rozwija ścieżkę od dysku do aktualnego folderu, zaznacza go i wczytuje jego podfoldery w tle. Kliknięcie strzałki przy folderze rozwija gałąź bez zmiany katalogu. F5 na liście odświeża widok i drzewo, np. po zmianach w innym programie.
+
+☆ dodaje bieżący folder do „Ulubionych”, ★ usuwa go z listy. Zwykłe skróty systemowe są w sekcji „Foldery”.
+
+„Ostatnie” pokazują do 50 różnych plików i folderów, od najnowszego. Dwuklik lub Enter otwiera pozycję, F5 odświeża listę. Aplikacja łączy historię odwiedzonych folderów i plików otwartych z tej listy z dostępnymi skrótami z katalogu Recent systemu Windows. Uwzględnia późniejsze modyfikacje znanych plików. Programy, które nie zgłaszają plików Windows, mogą nie trafić do historii. Dane aplikacji są w `%LOCALAPPDATA%\ExplorerRust\favorites.json` oraz `visits.json`.
+
+Widok „Szczegóły” dodaje kolumnę „Długość” po wczytaniu folderu. Dostępność czasu trwania zależy od obsługi formatu przez Windows. Rozmiar miniatur zmienisz przez − i +.
+
+## Menu pod prawym przyciskiem
+
+W zwykłym folderze kliknij prawym przyciskiem na liście plików. Menu dla zaznaczenia zawiera m.in. otwieranie, zmianę nazwy, kopiowanie, wycinanie, właściwości i dwa tryby usuwania. Dla pojedynczego pliku możesz wybrać program. Przy wykrytym 7-Zip dostępne są otwarcie w 7-Zip i dodanie do archiwum. Kliknięcie tła otwiera menu tworzenia folderu, wklejania, kopiowania ścieżki i właściwości. Shift + prawy przycisk otwiera menu Windows.
+
+Operacje na plikach są rzeczywiste. „Usuń na stałe” prosi o potwierdzenie i pomija Kosz. Shift+Delete również pomija Kosz.
+
+## Nawigacja
+
+Na Windows 10 x64 wybieram dysk z listy wykrytych dysków, otwieram folder i wracam do katalogu nadrzędnego. Po powrocie poprzednio otwarty folder jest zaznaczony. Sprawdź ten przebieg myszą i klawiaturą.
+
+## Dane do prób operacji plikowych
+
+W PowerShellu, z katalogu projektu, wykonaj `$katalog = .\tools\test_workspace.ps1`. Zmienna zawiera pełną ścieżkę nowego katalogu w systemowym folderze tymczasowym.
+
+- Otwórz `Pusty folder`, wróć poziom wyżej i sprawdź zaznaczenie.
+- Odszukaj `Zażółć plik.txt` i sprawdź wyświetlanie całej nazwy.
+- Gdy pojawi się kopiowanie, skopiuj `Zrodlo\kopia.txt` do `Cel`. Pliki mają różną treść. Po anulowaniu kolizji plik źródłowy powinien zawierać `A`, a docelowy `B`.
+
+Po próbie wykonaj `.\tools\test_workspace.ps1 -Clean $katalog`.
+
+## Próba dużego folderu
+
+1. Utwórz zestaw poleceniem `$katalog = .\tools\test_workspace.ps1 -Large`. Podfolder `5000 plikow` zawiera 5000 pustych plików o powtarzalnych nazwach.
+2. Na komputerze docelowym otwórz ten folder. Zmierz czas od polecenia otwarcia do wyświetlenia pierwszych nazw. Wykonaj trzy otwarcia w tej samej wersji aplikacji i zapisz osobno pierwszy oraz kolejne wyniki.
+3. W oddzielnej próbie wróć poziom wyżej od razu po otwarciu dużego folderu i wejdź do `Pusty folder`. Sprawdź, czy możesz nawigować podczas wczytywania i czy spóźnione wyniki nie zastępują zawartości aktualnego folderu.
+4. Zapisz wersję aplikacji, tryb kompilacji, czasy i wynik próby nawigacji w podsumowaniu sesji. Posprzątaj poleceniem `.\tools\test_workspace.ps1 -Clean $katalog`.
+
+## Automatyczna próba okna
+
+Test w `src/smoke.rs` sprawdza widok Windows, obsługę przycisku i klawiszy oraz mierzy czas do dostępności pierwszej nazwy w IFolderView2. Pomiar nie obejmuje fizycznego wyświetlenia klatki.
+
+```powershell
+.\tools\rust-env.ps1
+$env:EXPLORER_TEST_ROOT = .\tools\test_workspace.ps1 -Large
+try {
+    cargo test --release navigation -- --ignored --nocapture
+} finally {
+    .\tools\test_workspace.ps1 -Clean $env:EXPLORER_TEST_ROOT
+    Remove-Item Env:EXPLORER_TEST_ROOT
+}
+```

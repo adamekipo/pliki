@@ -1,0 +1,3 @@
+# Instrukcje projektu
+
+@./AGENTS.md
