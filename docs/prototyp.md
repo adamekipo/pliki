@@ -59,5 +59,6 @@ Testy są w `src/smoke.rs`. Skrypt tworzy dane, uruchamia podane testy równoleg
 - `operations` sprawdza kopiowanie, przenoszenie, usuwanie, zmianę nazwy i ich cofanie, także na innym dysku. Skrypt usuwa potem z Kosza pliki testu. Działa w osobnej stacji okien, więc nie rusza schowka użytkownika.
 - `copying` sprawdza własne kopiowanie: zawartość, atrybuty, długie ścieżki, zajęte nazwy i zablokowane pliki.
 - `moving` sprawdza przenoszenie na tym samym i innym dysku, cofanie, trwałe usuwanie, łącza i zablokowane pliki. Na czas testu tworzy folder `pliki-test-*` w `%LOCALAPPDATA%`.
+- `recents` sprawdza stronę Ostatnie: grupy, mysz, klawisze, przewijanie, zwijanie i powrót do zwykłej listy.
 - `installing` sprawdza instalację, aktualizację, skojarzenia i odinstalowanie w katalogu testowym i na podstawionym kluczu rejestru. Nie zmienia ustawień użytkownika.
 - `visible`, `speed` i `thumbnails` to pomiary. Uruchamiaj je pojedynczo, bo równoległe zakłócają wyniki. `visible` podaje, po ilu milisekundach zmieniał się obraz okna.

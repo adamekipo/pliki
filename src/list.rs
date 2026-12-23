@@ -7,6 +7,8 @@ use crate::{
     theme::{self, Fonts},
     work::{Found, Key, Need, Picture, Pool},
 };
+mod board;
+use board::Spot;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet, VecDeque},
@@ -224,6 +226,11 @@ pub struct List {
     waiting: Cell<bool>,
     pub rejected: Cell<bool>,
     pub dragged: RefCell<Vec<String>>,
+    // The page of recent places, its folded groups, scrolling and pressed item.
+    board: Cell<bool>,
+    closed: Cell<[bool; 2]>,
+    offset: Cell<i32>,
+    press: Cell<Option<(POINT, i32, bool)>>,
 }
 
 impl List {
@@ -319,6 +326,10 @@ impl List {
             waiting: Cell::new(false),
             rejected: Cell::new(false),
             dragged: RefCell::default(),
+            board: Cell::new(false),
+            closed: Cell::default(),
+            offset: Cell::new(0),
+            press: Cell::new(None),
         };
         // An empty image list reserves the row height and the icon space.
         list.space(LVSIL_SMALL, list.px(24), list.px(ROW));
@@ -433,6 +444,9 @@ impl List {
         send(self.hwnd, LVM_ENSUREVISIBLE, index as usize, 0);
     }
     pub fn select_all(&self) {
+        if self.board.get() {
+            return self.select_shown();
+        }
         self.state(-1, LVIS_SELECTED.0, LVIS_SELECTED.0);
     }
     pub fn rename(&self) {
@@ -677,6 +691,7 @@ impl List {
         let child = files.iter().position(|f| f.folder && self.full(f) == old);
         self.state(-1, LVIS_SELECTED.0 | LVIS_FOCUSED.0, 0);
         send(self.hwnd, LVM_SETITEMCOUNT, 0, 0);
+        self.set_board(path == RECENT);
         *self.files.borrow_mut() = files;
         self.set_columns();
         send(self.hwnd, LVM_SETITEMCOUNT, self.files.borrow().len(), 0);
@@ -744,18 +759,13 @@ impl List {
     }
 
     // Columns
-    fn wide_column(&self) -> Column {
-        if *self.path.borrow() == RECENT {
-            Place
-        } else {
-            Name
-        }
-    }
     fn set_columns(&self) {
+        if self.board.get() {
+            return;
+        }
         let path = self.path();
         let mut columns = match path.as_str() {
             PC => vec![Name, Free, Size],
-            RECENT => vec![Name, Time, Place],
             _ => vec![Name, Time, Kind, Size],
         };
         if absolute(&path) && self.files.borrow().iter().any(Entry::has_length) {
@@ -771,7 +781,6 @@ impl List {
             for (i, column) in columns.iter().enumerate() {
                 let (caption, width) = match column {
                     Name => ("Nazwa", 260),
-                    Time if path == RECENT => ("Ostatnio używane", 150),
                     Time => ("Data modyfikacji", 140),
                     Kind => ("Typ", 170),
                     Size if path == PC => ("Pojemność", 120),
@@ -817,7 +826,10 @@ impl List {
     }
     // One column takes the space left by the others, until the user resizes it.
     pub fn fit(&self) {
-        let wide = self.wide_column();
+        if self.board.get() {
+            return self.scroll_to(self.offset.get());
+        }
+        let wide = Name;
         if self.zoom.get() > 0 || self.widths.borrow().contains_key(&wide) {
             return;
         }
@@ -863,6 +875,9 @@ impl List {
     }
     pub fn set_zoom(&self, size: i32) {
         self.zoom.set(size);
+        if self.board.get() {
+            return;
+        }
         if size > 0 {
             let size = self.px(size).min(256);
             self.space(LVSIL_NORMAL, size, size);
@@ -957,6 +972,9 @@ impl List {
 
     // Drawing
     fn rect(&self, index: i32, part: u32) -> RECT {
+        if self.board.get() {
+            return self.board_rect(index);
+        }
         // The control reads the requested part from the rectangle itself.
         let mut rect = RECT {
             left: part as i32,
@@ -992,6 +1010,16 @@ impl List {
             return CDRF_DODEFAULT;
         };
         let path = self.full(&entry);
+        let (back, faint, ring) = self.look(index, &entry, &path);
+        if self.zoom.get() > 0 {
+            self.draw_tile(draw.hdc, index, &entry, path, back, faint, ring, fonts);
+        } else {
+            self.draw_row(draw.hdc, index, &entry, &path, back, faint, ring, fonts);
+        }
+        CDRF_SKIPDEFAULT
+    }
+    // Background, whether to dim the item, and whether to outline it.
+    fn look(&self, index: i32, entry: &Entry, path: &str) -> (COLORREF, bool, bool) {
         let mask = (LVIS_SELECTED.0 | LVIS_FOCUSED.0) as isize;
         let state = send(self.hwnd, LVM_GETITEMSTATE, index as usize, mask) as u32;
         let active = unsafe { GetFocus() } == self.hwnd;
@@ -1004,16 +1032,10 @@ impl List {
         };
         let cut = {
             let cut = self.cut.borrow();
-            cut.1.contains(&path) && cut.0 == unsafe { GetClipboardSequenceNumber() }
+            cut.1.contains(path) && cut.0 == unsafe { GetClipboardSequenceNumber() }
         };
         let faint = entry.hidden() || cut;
-        let ring = active && state == LVIS_FOCUSED.0;
-        if self.zoom.get() > 0 {
-            self.draw_tile(draw.hdc, index, &entry, path, back, faint, ring, fonts);
-        } else {
-            self.draw_row(draw.hdc, index, &entry, &path, back, faint, ring, fonts);
-        }
-        CDRF_SKIPDEFAULT
+        (back, faint, active && state == LVIS_FOCUSED.0)
     }
     fn plate(&self, dc: HDC, area: &RECT, back: COLORREF, ring: bool) {
         let radius = self.px(5);
@@ -1208,6 +1230,9 @@ impl List {
                 LVN_COLUMNCLICK => self.sort((*(lp.0 as *const NMLISTVIEW)).iSubItem),
                 LVN_ITEMCHANGED => {
                     let change = &*(lp.0 as *const NMLISTVIEW);
+                    if self.board.get() {
+                        self.repaint();
+                    }
                     if change.uNewState & LVIS_FOCUSED.0 != 0 {
                         self.look_ahead(change.iItem);
                     }
@@ -1218,11 +1243,7 @@ impl List {
                     if self.path.borrow().is_empty() {
                         return 0;
                     }
-                    let text = if *self.path.borrow() == RECENT {
-                        "Nie ma tu jeszcze żadnych plików."
-                    } else {
-                        "Ten folder jest pusty."
-                    };
+                    let text = "Ten folder jest pusty.";
                     markup.dwFlags = EMF_CENTERED;
                     for (i, unit) in text.encode_utf16().chain([0]).enumerate() {
                         markup.szMarkup[i] = unit;
@@ -1281,6 +1302,12 @@ impl List {
         }
     }
     pub fn hit(&self, point: POINT) -> i32 {
+        if self.board.get() {
+            return match self.spot(point) {
+                Spot::Item(index) => index,
+                _ => -1,
+            };
+        }
         let mut hit = LVHITTESTINFO {
             pt: point,
             ..Default::default()
@@ -1290,6 +1317,9 @@ impl List {
     pub fn point_at(&self, index: i32) {
         let old = self.hover.replace(index);
         if old != index {
+            if self.board.get() {
+                self.repaint();
+            }
             for i in [old, index] {
                 if i >= 0 {
                     send(self.hwnd, LVM_REDRAWITEMS, i as usize, i as isize);
@@ -1398,6 +1428,10 @@ extern "system" fn list_proc(
             return DefSubclassProc(hwnd, msg, wp, lp);
         };
         let list = &app.list;
+        let board = list.board.get();
+        if board && let Some(answer) = list.board_message(&app.fonts, msg, wp, lp) {
+            return LRESULT(answer);
+        }
         match msg {
             WM_MOUSEMOVE => {
                 if list.hover.get() < 0 {
@@ -1409,10 +1443,19 @@ extern "system" fn list_proc(
                     };
                     let _ = TrackMouseEvent(&mut track);
                 }
-                list.point_at(list.hit(POINT {
+                let point = POINT {
                     x: lp.0 as i16 as i32,
                     y: (lp.0 >> 16) as i16 as i32,
-                }));
+                };
+                if board {
+                    list.point_at(match list.spot(point) {
+                        Spot::Item(index) => index,
+                        Spot::Heading(group) => -2 - group as i32,
+                        Spot::Nothing => -1,
+                    });
+                    return LRESULT(0);
+                }
+                list.point_at(list.hit(point));
             }
             WM_MOUSELEAVE => list.point_at(-1),
             WM_CONTEXTMENU if wp.0 == hwnd.0 as usize => {

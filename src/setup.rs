@@ -373,6 +373,21 @@ fn parts(version: &str) -> Vec<u32> {
     version.split('.').map(|n| n.parse().unwrap_or(0)).collect()
 }
 
+// Updates an installed copy without questions and keeps its settings. Tells
+// the result only through the exit code.
+fn update() -> Result<()> {
+    let work = || {
+        let setup = Setup::new()?;
+        let old = setup.version()?;
+        if parts(&old) > parts(VERSION) {
+            return None;
+        }
+        let source = std::env::current_exe().ok()?;
+        setup.install(&source, setup.is_default()).ok()
+    };
+    std::process::exit(work().is_none() as i32)
+}
+
 fn install() -> Result<()> {
     let setup = Setup::new().ok_or(Error::from(E_FAIL))?;
     let source = std::env::current_exe().map_err(failed)?;
@@ -483,6 +498,7 @@ pub fn handled() -> bool {
         Some("--uninstall") => uninstall,
         Some("--cleanup") => cleanup,
         Some("--install") => install,
+        Some("--update") => update,
         None if name.contains("instalator") => install,
         _ => return false,
     };

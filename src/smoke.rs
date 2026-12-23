@@ -1069,6 +1069,144 @@ fn copying() -> Result<()> {
     Ok(())
 }
 
+// The page of recent places, used with a mouse and a keyboard.
+#[test]
+#[ignore = "wymaga EXPLORER_TEST_ROOT z test_workspace.ps1"]
+fn recents() -> Result<()> {
+    use std::{fs, path::PathBuf};
+    use windows::Win32::System::SystemServices::{MK_CONTROL, MK_SHIFT};
+    let root = PathBuf::from(std::env::var("EXPLORER_TEST_ROOT").unwrap());
+    let text_of = |p: PathBuf| p.display().to_string();
+    unsafe {
+        OleInitialize(None)?;
+    }
+    let dirs: Vec<_> = (0..14)
+        .map(|i| text_of(root.join(format!("Miejsce {i:02}"))))
+        .collect();
+    for dir in &dirs {
+        fs::create_dir(dir).unwrap();
+    }
+    for (i, dir) in dirs.iter().enumerate() {
+        // The later ones are used more often.
+        (0..=i).for_each(|_| places::record(dir));
+    }
+    for i in 0..40 {
+        let file = text_of(root.join(format!("plik {i:02}.txt")));
+        fs::write(&file, "x").unwrap();
+        places::record(&file);
+    }
+    places::toggle(&dirs[0]).unwrap();
+    let hwnd = create(RECENT)?;
+    let a = app().unwrap();
+    pump_until("ostatnie", || a.list.path() == RECENT && count(&a) == 52);
+    let list = a.list.hwnd;
+    let targets = a.list.targets();
+    // The favourite, then the most used.
+    assert_eq!(targets[0], dirs[0]);
+    assert_eq!((&targets[1], &targets[11]), (&dirs[13], &dirs[3]));
+    assert!(targets[12..].iter().all(|p| p.ends_with(".txt")));
+    println!("OK: przypięty folder, częste foldery i pliki w swoich grupach");
+
+    let say = |msg: u32, w: usize, l: isize| unsafe {
+        SendMessageW(list, msg, Some(WPARAM(w)), Some(LPARAM(l)))
+    };
+    let middle = |r: RECT| ((r.top + r.bottom) / 2) as isize * 65536 + r.left as isize + 20;
+    let on = |i: i32| middle(a.list.board_rect(i));
+    let click = |i: i32, keys: u32| {
+        say(WM_LBUTTONDOWN, keys as usize, on(i));
+        say(WM_LBUTTONUP, keys as usize, on(i));
+    };
+    let chosen = || {
+        a.list
+            .selected()
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect::<Vec<_>>()
+    };
+    click(2, 0);
+    assert_eq!(chosen(), [targets[2].clone()]);
+    click(4, MK_CONTROL.0);
+    assert_eq!(chosen().len(), 2);
+    click(4, 0);
+    assert_eq!(chosen(), [targets[4].clone()]);
+    click(6, MK_SHIFT.0);
+    assert_eq!(chosen(), targets[4..7]);
+    let key = |k: VIRTUAL_KEY| say(WM_KEYDOWN, k.0 as usize, 0);
+    key(VK_END);
+    assert_eq!(chosen(), [targets[51].clone()]);
+    let (offset, height, page) = a.list.board_state();
+    assert!(height > page && offset > 0);
+    let last = a.list.board_rect(51);
+    assert!(last.top >= 0 && last.bottom <= page);
+    assert_eq!(
+        a.list.hit(POINT {
+            x: last.left + 9,
+            y: last.top + 5
+        }),
+        51
+    );
+    key(VK_HOME);
+    assert_eq!(
+        (chosen(), a.list.board_state().0),
+        (vec![targets[0].clone()], 0)
+    );
+    key(VK_RIGHT);
+    assert_eq!(chosen(), [targets[1].clone()]);
+    say(WM_CHAR, 'p' as usize, 0);
+    assert_eq!(chosen(), [targets[12].clone()]);
+    println!("OK: mysz, Ctrl, Shift, klawisze i przewijanie");
+
+    a.list.select_all();
+    assert_eq!(chosen().len(), 52);
+    say(WM_LBUTTONDOWN, 0, middle(a.list.board_heading(0).unwrap()));
+    assert_eq!(chosen(), targets[12..]);
+    a.list.select_all();
+    assert_eq!(chosen().len(), 40);
+    key(VK_HOME);
+    say(WM_LBUTTONDOWN, 0, middle(a.list.board_heading(0).unwrap()));
+    println!("OK: zwijanie grupy");
+
+    let count_rows = count(&a);
+    a.list.refresh();
+    wait(300);
+    assert_eq!((count(&a), a.list.path().as_str()), (count_rows, RECENT));
+    say(WM_LBUTTONDOWN, 0, on(1));
+    say(WM_LBUTTONUP, 0, on(1));
+    say(WM_LBUTTONDBLCLK, 0, on(1));
+    pump_until("wejście", || a.list.path() == dirs[13]);
+    a.list.open(&text_of(root.join("5000 plikow")));
+    pump_until("5000", || count(&a) == 5000);
+    let bar = || unsafe {
+        let mut info = SCROLLINFO {
+            cbSize: size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_RANGE | SIF_PAGE,
+            ..Default::default()
+        };
+        let _ = GetScrollInfo(list, SB_VERT, &mut info);
+        info.nMax
+    };
+    assert_eq!(bar(), 4999);
+    // The control sizes itself again after leaving the page.
+    let bottom = client(list).bottom;
+    let rows = say(LVM_GETCOUNTPERPAGE, 0, 0).0 as i32;
+    assert!((rows * 26 - bottom).abs() < 80, "{rows} {bottom}");
+    a.action(BACK)?;
+    a.action(BACK)?;
+    pump_until("powrót", || a.list.path() == RECENT && count(&a) == 52);
+    println!("OK: wejście do folderu i powrót");
+    let start = Instant::now();
+    for _ in 0..50 {
+        a.list.repaint();
+        unsafe {
+            let _ = UpdateWindow(list);
+        }
+    }
+    println!("   rysowanie {:?}", start.elapsed() / 50);
+    std::mem::drop(a);
+    finish(hwnd);
+    Ok(())
+}
+
 // Moving and deleting without Windows. Nothing may get lost on the way.
 #[test]
 #[ignore = "wymaga EXPLORER_TEST_ROOT z test_workspace.ps1"]

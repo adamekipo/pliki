@@ -5,11 +5,14 @@ Ostatnia aktualizacja: 2026-12-23
 ## Bieżący stan
 
 - Cel użytkownika to prosty, osobisty eksplorator plików w Rust dla Windows 10 x64.
-- Wersja 0.6.0 w Rust i windows-rs, z własną listą plików zamiast widoku Windows. Uruchom `Pliki.exe` z katalogu projektu. Budowanie i testy opisują `TECH_STACK.md` oraz `docs/prototyp.md`.
-- Projekt jest w Gicie na gałęzi `main`, bez zdalnego repozytorium. Tagi: `v0.1.2` przed zmianą wyglądu, `v0.2.0` nowy wygląd na liście Windows, `v0.3.0` własna lista, `v0.4.0` cofanie operacji, `v0.5.0` szybkie kopiowanie i instalator, `v0.6.0` szybkie przenoszenie i trwałe usuwanie.
+- Wersja 0.7.0 w Rust i windows-rs, z własną listą plików zamiast widoku Windows. Uruchom `Pliki.exe` z katalogu projektu. Budowanie i testy opisują `TECH_STACK.md` oraz `docs/prototyp.md`.
+- Projekt jest w Gicie na gałęzi `main`, bez zdalnego repozytorium. Tagi: `v0.1.2` przed zmianą wyglądu, `v0.2.0` nowy wygląd na liście Windows, `v0.3.0` własna lista, `v0.4.0` cofanie operacji, `v0.5.0` szybkie kopiowanie i instalator, `v0.6.0` szybkie przenoszenie i trwałe usuwanie, `v0.7.0` Ostatnie jak w Windows.
 
 ## Ostatni rezultat
 
+- Ostatnie wyglądają jak Szybki dostęp w Windows 10: kafelki „Często używane foldery” (najpierw ulubione, razem zwykle 12) i do 50 wierszy „Ostatnio używane pliki”. Grupy można zwijać. Układ jest stały, więc przyciski widoku są tu wyłączone. Nie ma zaznaczania ramką.
+- Częstość folderów liczy `history.json`: waga rośnie z każdym wejściem i maleje o połowę co tydzień, foldery mijane po drodze się nie liczą. Pierwsze uruchomienie przejmuje starą historię i listę częstych folderów z Windows.
+- `tools\update.ps1` aktualizuje zainstalowany program bez pytań (instalator z opcją `--update`) i sprawdza wynik. Uruchamiać w terminalu użytkownika, bo zapisy do AppData z sesji agenta mogą być widoczne tylko dla aplikacji agenta.
 - Ctrl+Z cofa kolejno do 50 operacji: kopiowanie, przenoszenie, usuwanie do Kosza, zmianę nazwy, nowy folder i przeciąganie. Historia działa do zamknięcia programu. Cofnięte kopie trafiają do Kosza. Przywracanie nie nadpisuje istniejących plików.
 - Operacje na plikach działają w tle. Zamknięcie okna czeka na ich koniec.
 - Kopiowanie, przenoszenie i trwałe usuwanie na dyskach lokalnych wykonuje sam program, każde w czasie poniżej 1 s dla 1000 małych plików (przez Windows 3–7 s). Zajęte nazwy, dowiązania, pliki z chmury, foldery systemowe, błędy oraz dyski sieciowe i wymienne przejmuje Windows ze swoimi pytaniami.
@@ -18,11 +21,11 @@ Ostatnia aktualizacja: 2026-12-23
 - Instalator to ten sam EXE pod nazwą `Wydania\Pliki-instalator-<wersja>.exe`, tworzy go `tools\release.ps1`. Instaluje w `%LOCALAPPDATA%\Programs\Pliki` bez uprawnień administratora. Uruchomienie nowszego instalatora aktualizuje program, także przy otwartych oknach.
 - Opcja domyślnego eksploratora przejmuje foldery, dyski i Win+E w HKCU i przywraca poprzednie wartości po wyłączeniu lub odinstalowaniu.
 - Priorytet użytkownika to skrajna szybkość na jego komputerze. Zasada: wątek okna nie pyta dysku ani powłoki Windows, robią to wątki w tle. Jego folder z 47 plikami PNG otwiera się w ok. 35 ms.
-- `check.ps1` bez ostrzeżeń, testy okna `navigation`, `operations`, `copying`, `moving` i `installing` przeszły w release.
+- `check.ps1` bez ostrzeżeń, testy okna `navigation`, `operations`, `copying`, `moving`, `recents` i `installing` przeszły w release.
 
 ## Otwarte sprawy i następny krok
 
-- Użytkownik zainstalował 0.6.0 na swoim koncie i potwierdził Win+E (2026-12-23). Nie sprawdzono jeszcze otwierania folderów z innych programów, aktualizacji zainstalowanej wersji ani pełnego odinstalowania z prawdziwego konta.
+- Na koncie użytkownika działa instalacja: 0.6.0 zainstalował sam i potwierdził Win+E, 0.7.0 wgrał agent przez `tools\update.ps1` przy otwartym oknie programu (2026-12-23). Nie sprawdzono jeszcze otwierania folderów z innych programów ani pełnego odinstalowania z prawdziwego konta.
 - Kosz zostaje bez zmian, użytkownik z niego nie korzysta (decyzja z 2026-12-23). Usuwanie do Kosza 1000 plików luzem trwa ok. 7 s.
 - Plik nie ma podpisu cyfrowego. Skan Defenderem jest czysty, ale braku blokady w przyszłości nie da się zagwarantować bez certyfikatu do podpisywania kodu. Nie dodawać wyjątków w Defenderze.
 - Windows Explorer zostaje dla ikony Explorera na pasku zadań, Kosza, Panelu sterowania, okien „Otwórz/Zapisz” i programów, które uruchamiają `explorer.exe` wprost.

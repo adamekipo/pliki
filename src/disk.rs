@@ -39,6 +39,8 @@ pub struct Entry {
     pub size: u64,
     pub free: u64,
     pub time: u64,
+    // A favourite on the page of recent places.
+    pub pinned: bool,
     key: Vec<u8>,
 }
 impl Entry {
@@ -201,6 +203,7 @@ fn folder(path: &str) -> io::Result<Vec<Entry>> {
                     size: (data.nFileSizeHigh as u64) << 32 | data.nFileSizeLow as u64,
                     free: 0,
                     time: ticks(data.ftLastWriteTime),
+                    pinned: false,
                     key: Vec::new(),
                 });
             }
@@ -223,24 +226,29 @@ fn place(name: String, target: String) -> Entry {
         size: 0,
         free: 0,
         time: 0,
+        pinned: false,
         key: Vec::new(),
     }
 }
 
-fn computer() -> Vec<Entry> {
-    let mut entries = Vec::new();
-    for (name, id) in [
+// Folders of the user under the names that Windows shows.
+fn user_folders() -> impl Iterator<Item = (&'static str, String)> {
+    [
         ("Pulpit", FOLDERID_Desktop),
         ("Dokumenty", FOLDERID_Documents),
         ("Pobrane", FOLDERID_Downloads),
         ("Obrazy", FOLDERID_Pictures),
         ("Muzyka", FOLDERID_Music),
         ("Wideo", FOLDERID_Videos),
-    ] {
-        if let Some(path) = places::known(&id) {
-            entries.push(place(name.into(), path));
-        }
-    }
+    ]
+    .into_iter()
+    .filter_map(|(name, id)| Some((name, places::known(&id)?)))
+}
+
+fn computer() -> Vec<Entry> {
+    let mut entries: Vec<_> = user_folders()
+        .map(|(name, path)| place(name.into(), path))
+        .collect();
     for root in places::drives() {
         let wide = HSTRING::from(&root);
         let mut label = [0u16; 261];
@@ -271,13 +279,20 @@ fn computer() -> Vec<Entry> {
 }
 
 fn recent() -> Vec<Entry> {
+    let own: Vec<_> = user_folders().collect();
+    let name = |path: &str| {
+        let found = own.iter().find(|(_, own)| places::same(own, path));
+        found.map_or(places::label(path), |(name, _)| *name).into()
+    };
     places::recent()
         .into_iter()
         .map(|row| Entry {
             folder: row.folder,
-            attributes: 0,
+            // Hidden files are not dimmed here, but some folders have own icons.
+            attributes: row.attributes & !HIDDEN,
+            pinned: row.pinned,
             time: row.time * 10_000 + 116_444_736_000_000_000,
-            ..place(places::label(&row.path).into(), row.path)
+            ..place(name(&row.path), row.path)
         })
         .collect()
 }

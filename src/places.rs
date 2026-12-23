@@ -1,10 +1,13 @@
-use crate::shell::take_string;
+use crate::shell::{Com, take_string};
 use std::{
     cmp::Reverse,
-    collections::HashSet,
     fs, io,
+    os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
-    sync::mpsc::{Sender, channel},
+    sync::{
+        Mutex,
+        mpsc::{Sender, channel},
+    },
     thread::JoinHandle,
     time::SystemTime,
 };
@@ -13,8 +16,27 @@ use windows::{
     core::{GUID, HSTRING, Interface},
 };
 
-pub const LIMIT: usize = 50;
-pub type Visit = (String, u64);
+// How many places and files the page of recent ones shows.
+const FOLDERS: usize = 12;
+const FILES: usize = 50;
+const HISTORY: usize = 400;
+// Going deeper this fast means that a folder was only on the way.
+const PASSING: u64 = 3000;
+const WEEK: f64 = 7. * 24. * 3600. * 1000.;
+
+// A visited folder or an opened file. The weight grows with every visit and
+// halves each week, so it tells what is used often and lately.
+#[derive(Clone, Debug, PartialEq)]
+struct Use {
+    path: String,
+    time: u64,
+    weight: f64,
+}
+impl Use {
+    fn weight_at(&self, now: u64) -> f64 {
+        self.weight * 0.5f64.powf(now.saturating_sub(self.time) as f64 / WEEK)
+    }
+}
 
 fn timestamp(time: SystemTime) -> u64 {
     time.duration_since(SystemTime::UNIX_EPOCH)
@@ -33,12 +55,33 @@ pub fn same(a: &str, b: &str) -> bool {
     a.trim_end_matches('\\').to_lowercase() == b.trim_end_matches('\\').to_lowercase()
 }
 
-fn newest(mut entries: Vec<Visit>) -> Vec<Visit> {
-    entries.sort_by_key(|(_, time)| Reverse(*time));
-    let mut seen = HashSet::new();
-    entries.retain(|(path, _)| seen.insert(path.trim_end_matches('\\').to_lowercase()));
-    entries.truncate(LIMIT);
-    entries
+fn plain(path: &str) -> String {
+    path.trim_end_matches('\\').to_lowercase()
+}
+
+fn visit(all: &mut Vec<Use>, path: &str, folder: bool, now: u64) {
+    if folder
+        && let Some(last) = all.iter_mut().max_by_key(|u| u.time)
+        && now.saturating_sub(last.time) < PASSING
+        && plain(path).starts_with(&(plain(&last.path) + r"\"))
+    {
+        last.weight = (last.weight - 1.).max(0.);
+    }
+    let mut weight = 1.;
+    all.retain(|u| {
+        let old = same(&u.path, path);
+        if old {
+            weight += u.weight_at(now);
+        }
+        !old
+    });
+    all.push(Use {
+        path: path.into(),
+        time: now,
+        weight,
+    });
+    all.sort_by_key(|u| Reverse(u.time));
+    all.truncate(HISTORY);
 }
 
 #[cfg(test)]
@@ -64,7 +107,7 @@ fn save(name: &str, data: &[u8]) -> io::Result<()> {
 }
 
 pub fn forget() {
-    for name in ["favorites.json", "visits.json"] {
+    for name in ["favorites.json", "visits.json", "history.json"] {
         let _ = fs::remove_file(storage().join(name));
     }
     let _ = fs::remove_dir(storage());
@@ -85,15 +128,86 @@ pub fn toggle(path: &str) -> io::Result<Vec<String>> {
     Ok(paths)
 }
 
+// Folders that Windows has counted so far, the most used first.
+#[cfg(not(test))]
+fn windows_frequent() -> Vec<String> {
+    let read = || -> windows::core::Result<Vec<String>> {
+        let mut paths = Vec::new();
+        unsafe {
+            let name = HSTRING::from("shell:::{3936E9E4-D92C-4EEE-A85A-BC16D5EA0819}");
+            let home: IShellItem = SHCreateItemFromParsingName(&name, None)?;
+            let all: IEnumShellItems = home.BindToHandler(None, &BHID_EnumItems)?;
+            loop {
+                let mut item = [None];
+                if all.Next(&mut item, None).is_err() {
+                    break;
+                }
+                let Some(item) = item[0].take() else {
+                    break;
+                };
+                if let Ok(path) = item.GetDisplayName(SIGDN_FILESYSPATH) {
+                    paths.push(take_string(path));
+                }
+            }
+        }
+        Ok(paths)
+    };
+    read().unwrap_or_default()
+}
+#[cfg(test)]
+fn windows_frequent() -> Vec<String> {
+    Vec::new()
+}
+
+// The first time it takes over the older history and the folders of Windows.
+static HISTORY_FILE: Mutex<()> = Mutex::new(());
+fn history() -> Vec<Use> {
+    if let Ok(rows) = serde_json::from_slice::<Vec<(String, u64, f64)>>(&load("history.json")) {
+        let rows = rows.into_iter();
+        return rows
+            .map(|(path, time, weight)| Use { path, time, weight })
+            .collect();
+    }
+    let old: Vec<(String, u64)> = serde_json::from_slice(&load("visits.json")).unwrap_or_default();
+    let mut all: Vec<Use> = Vec::new();
+    for (path, time) in old {
+        all.push(Use {
+            path,
+            time,
+            weight: 1.,
+        });
+    }
+    let now = timestamp(SystemTime::now());
+    for (i, path) in windows_frequent().into_iter().enumerate() {
+        let weight = 6. / (1. + i as f64 * 0.2);
+        match all.iter_mut().find(|u| same(&u.path, &path)) {
+            Some(known) => known.weight += weight,
+            None => all.push(Use {
+                path,
+                time: now - 1 - i as u64,
+                weight,
+            }),
+        }
+    }
+    save_history(&all);
+    all
+}
+fn save_history(all: &[Use]) {
+    let rows: Vec<_> = all.iter().map(|u| (&u.path, u.time, u.weight)).collect();
+    if let Ok(bytes) = serde_json::to_vec(&rows) {
+        let _ = save("history.json", &bytes);
+    }
+}
+
 pub fn record(path: &str) {
     if !Path::new(path).is_absolute() {
         return;
     }
-    let mut visits: Vec<Visit> = serde_json::from_slice(&load("visits.json")).unwrap_or_default();
-    visits.insert(0, (path.to_string(), timestamp(SystemTime::now())));
-    if let Ok(bytes) = serde_json::to_vec(&newest(visits)) {
-        let _ = save("visits.json", &bytes);
-    }
+    let _alone = HISTORY_FILE.lock();
+    let mut all = history();
+    let folder = Path::new(path).is_dir();
+    visit(&mut all, path, folder, timestamp(SystemTime::now()));
+    save_history(&all);
 }
 
 // Saves visits off the UI thread. Dropping it waits for the pending writes.
@@ -101,7 +215,10 @@ pub struct Recorder(Option<Sender<String>>, Option<JoinHandle<()>>);
 impl Recorder {
     pub fn new() -> Self {
         let (sender, paths) = channel::<String>();
-        let thread = std::thread::spawn(move || paths.iter().for_each(|path| record(&path)));
+        let thread = std::thread::spawn(move || {
+            let _com = Com::new();
+            paths.iter().for_each(|path| record(&path));
+        });
         Self(Some(sender), Some(thread))
     }
     pub fn later(&self, path: &str) {
@@ -161,10 +278,32 @@ pub struct Row {
     pub path: String,
     pub time: u64,
     pub folder: bool,
+    pub pinned: bool,
+    pub attributes: u32,
+}
+fn row(path: &str, time: u64, pinned: bool) -> Option<Row> {
+    let meta = fs::metadata(path).ok()?;
+    let changed = meta.modified().map_or(0, timestamp);
+    Some(Row {
+        path: path.into(),
+        time: if meta.is_dir() {
+            time
+        } else {
+            time.max(changed)
+        },
+        folder: meta.is_dir(),
+        pinned,
+        attributes: meta.file_attributes(),
+    })
 }
 
+// Folders first: favourites, then the most used. After them the files, newest
+// first, together with those opened in other programs.
 pub fn recent() -> Vec<Row> {
-    let mut visits: Vec<Visit> = serde_json::from_slice(&load("visits.json")).unwrap_or_default();
+    let mut all = {
+        let _alone = HISTORY_FILE.lock();
+        history()
+    };
     if let Some(files) = windows_recent().and_then(|dir| fs::read_dir(dir).ok()) {
         let mut links = files
             .flatten()
@@ -177,43 +316,71 @@ pub fn recent() -> Vec<Row> {
             })
             .collect::<Vec<_>>();
         links.sort_by_key(|(_, time)| Reverse(*time));
-        for (link, time) in links.into_iter().take(LIMIT * 3) {
+        for (link, time) in links.into_iter().take(FILES * 3) {
             if let Some(path) = target(&link) {
-                visits.push((path, time));
+                match all.iter_mut().find(|u| same(&u.path, &path)) {
+                    Some(known) if known.time < time => {
+                        // The weight has faded until now.
+                        known.weight = known.weight_at(time);
+                        known.time = time;
+                    }
+                    Some(_) => {}
+                    None => all.push(Use {
+                        path,
+                        time,
+                        weight: 0.,
+                    }),
+                }
             }
         }
     }
-    let mut folders = HashSet::new();
-    visits.retain_mut(|(path, time)| {
-        let Ok(meta) = fs::metadata(&path) else {
-            return false;
-        };
-        if meta.is_dir() {
-            folders.insert(path.clone());
-        } else if let Ok(changed) = meta.modified() {
-            *time = (*time).max(timestamp(changed));
-        }
-        true
+    let pinned = favorites();
+    let mut rows: Vec<_> = pinned.iter().filter_map(|p| row(p, 0, true)).collect();
+    rows.retain(|r| r.folder);
+    let known = |path: &str| pinned.iter().any(|p| same(p, path));
+    let (mut folders, mut files): (Vec<_>, Vec<_>) = all
+        .iter()
+        .filter(|u| !known(&u.path))
+        .filter_map(|u| Some((u, row(&u.path, u.time, false)?)))
+        .partition(|(_, row)| row.folder);
+    let now = timestamp(SystemTime::now());
+    folders.sort_by(|(a, _), (b, _)| {
+        let order = b.weight_at(now).total_cmp(&a.weight_at(now));
+        order.then(b.time.cmp(&a.time))
     });
-    newest(visits)
-        .into_iter()
-        .map(|(path, time)| Row {
-            folder: folders.contains(&path),
-            path,
-            time,
-        })
-        .collect()
+    // A few places always remain for folders in use, whatever is pinned.
+    let room = FOLDERS.saturating_sub(rows.len()).max(4);
+    rows.extend(folders.into_iter().map(|(_, row)| row).take(room));
+    files.sort_by_key(|(_, row)| Reverse(row.time));
+    rows.extend(files.into_iter().map(|(_, row)| row).take(FILES));
+    rows
 }
 
 #[test]
-fn visits_are_unique_limited_and_newest_first() {
-    let mut visits: Vec<_> = (0..65).map(|i| (format!(r"E:\test{i}"), i)).collect();
-    visits.push((r"e:\TEST30\".into(), 99));
-    let rows = newest(visits);
-    assert_eq!(rows.len(), 50);
-    assert_eq!(rows[0].1, 99);
-    assert_eq!(rows[1].1, 64);
-    assert_eq!(rows.last().unwrap().1, 15);
-    assert!(!rows.iter().any(|r| r.1 == 30));
+fn often_used_folders_beat_those_on_the_way() {
+    let mut all = Vec::new();
+    let minute = 60_000;
+    for i in 0..3 {
+        visit(&mut all, r"D:\", true, i * minute);
+        visit(&mut all, r"D:\Praca", true, i * minute + 500);
+        visit(&mut all, r"D:\Praca\Zażółć", true, i * minute + 900);
+        // Opening a file at once does not make its folder a passage.
+        visit(&mut all, r"D:\Praca\Zażółć\a.txt", false, i * minute + 1000);
+    }
+    assert_eq!(all.len(), 4);
+    let weight = |path: &str| all.iter().find(|u| same(&u.path, path)).unwrap().weight;
+    assert!(weight(r"D:\") < 0.1 && weight(r"D:\Praca") < 0.1);
+    assert!(weight(r"d:\praca\ZAŻÓŁĆ\") > 2.9);
+    let old = Use {
+        path: "D".into(),
+        time: 0,
+        weight: 4.,
+    };
+    assert_eq!(old.weight_at(WEEK as u64 * 2), 1.);
+    for i in 0..500 {
+        visit(&mut all, &format!(r"E:\test{i}"), true, minute * 10 + i);
+    }
+    assert_eq!(all.len(), HISTORY);
+    assert_eq!(all[0].path, r"E:\test499");
     assert!(same(r"D:\Zażółć", r"d:\ZAŻÓŁĆ\"));
 }

@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-23 18:46 +0100 — Claude
+<!-- session-id: 59276e4f-3605-465f-afa7-86db63d6e0ed -->
+- Cel: Ostatnie jak w Windows
+- Rezultat: Wersja 0.7.0: kafelki często używanych folderów i lista ostatnich plików, zwijane grupy. Zainstalowana na koncie użytkownika.
+- Zmiany: src/list/board.rs, src/list.rs, src/places.rs, src/disk.rs, src/setup.rs, src/main.rs, src/smoke.rs, tools/update.ps1, dokumentacja
+- Weryfikacja: check.ps1, testy okna recents, navigation, operations, copying, moving i installing OK. Skan Defendera czysty. Aktualizacja 0.6.0 do 0.7.0 na prawdziwym koncie, plik i rejestr zgodne.
+- Otwarte / następny krok: Ocena wyglądu przez użytkownika. Odinstalowanie na prawdziwym koncie.
+
 ## 2026-12-23 18:35 +0100 — Claude
 <!-- session-id: 4884ff71-510d-4522-bbcb-64bc522037d5 -->
 - Cel: Potwierdzenie instalacji

@@ -564,6 +564,12 @@ impl App {
         let path = self.list.path();
         unsafe {
             let _ = SetWindowTextW(self.edit, &HSTRING::from(&path));
+            // The page of recent places has one look, as in Windows.
+            for id in [DETAILS, TILES, LESS, MORE] {
+                if let Ok(button) = GetDlgItem(Some(self.hwnd), id as i32) {
+                    let _ = EnableWindow(button, path != RECENT);
+                }
+            }
             for id in [PIN, COPY] {
                 if let Ok(button) = GetDlgItem(Some(self.hwnd), id as i32) {
                     let enabled = std::path::Path::new(&path).is_absolute();
