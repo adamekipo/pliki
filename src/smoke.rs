@@ -486,9 +486,13 @@ fn visible() -> Result<()> {
 #[test]
 #[ignore = "wymaga EXPLORER_TEST_ROOT z test_workspace.ps1"]
 fn operations() -> Result<()> {
+    isolated("smoke::operations", operations_inside)
+}
+
+fn isolated(test: &str, inside: fn() -> Result<()>) -> Result<()> {
     use windows::Win32::System::{StationsAndDesktops::*, Threading::*};
     if std::env::var_os("EXPLORER_TEST_STATION").is_some() {
-        return operations_inside();
+        return inside();
     }
     unsafe {
         let own = GetProcessWindowStation()?;
@@ -515,10 +519,7 @@ fn operations() -> Result<()> {
         SetProcessWindowStation(own)?;
         std::env::set_var("EXPLORER_TEST_STATION", "1");
         let program = std::env::current_exe().unwrap();
-        let line = format!(
-            "\"{}\" smoke::operations --ignored --nocapture",
-            program.display()
-        );
+        let line = format!("\"{}\" {test} --ignored --nocapture", program.display());
         let mut line: Vec<u16> = line.encode_utf16().chain([0]).collect();
         let mut place: Vec<u16> = format!("{name}\\Default")
             .encode_utf16()

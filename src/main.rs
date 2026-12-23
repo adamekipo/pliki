@@ -52,13 +52,13 @@ const COPIED_TIMER: usize = 3;
 const OPEN_FILES: u32 = WM_APP + 7;
 const OPEN_PATH: u32 = WM_APP + 8;
 // Identifier, icon in Segoe MDL2 Assets, tooltip and accessible name.
-const BUTTONS: [(usize, &str, &str); 13] = [
+const BUTTONS: &[(usize, &str, &str)] = &[
     (BACK, "\u{e72b}", "Wstecz (Alt+←)"),
     (NEXT, "\u{e72a}", "Dalej (Alt+→)"),
     (UP, "\u{e74a}", "Folder wyżej (Alt+↑)"),
+    (CONSOLE, "\u{e756}", "Otwórz tu PowerShell"),
     (COPY, "\u{e8c8}", "Kopiuj ścieżkę"),
     (PIN, "\u{e734}", "Dodaj do ulubionych"),
-    (CONSOLE, "\u{e756}", "Otwórz tu PowerShell"),
     (DETAILS, "\u{e8fd}", "Szczegóły"),
     (TILES, "\u{eca5}", "Miniatury"),
     (LESS, "\u{e71f}", "Mniejsze miniatury"),
@@ -67,6 +67,12 @@ const BUTTONS: [(usize, &str, &str); 13] = [
     (MAXIMIZE, "\u{e922}", "Maksymalizuj"),
     (CLOSE, "\u{e8bb}", "Zamknij"),
 ];
+// Those inside the address field, in their order on screen.
+fn address_buttons() -> impl Iterator<Item = usize> {
+    let elsewhere = |id: &usize| matches!(*id, BACK..=UP | DETAILS..=MORE | MINIMIZE..=CLOSE);
+    let all = BUTTONS.iter().map(|(id, ..)| *id);
+    all.filter(move |id| !elsewhere(id))
+}
 const SIDE_WIDTH: i32 = 256;
 const TITLE_HEIGHT: i32 = 50;
 const CARD_TOP: i32 = 100;
@@ -230,7 +236,7 @@ impl App {
                 None,
                 None,
             )?;
-            for (id, _, name) in BUTTONS {
+            for &(id, _, name) in BUTTONS {
                 let button = child(id, w!("BUTTON"), name, BS_OWNERDRAW as u32)?;
                 let _ = SetWindowSubclass(button, Some(button_proc), id, 0);
                 let text = HSTRING::from(name);
@@ -363,15 +369,17 @@ impl App {
             let x = client(self.hwnd).right - px(46) * (i as i32 + 1);
             place(self.button(id), x, 0, px(46), px(32));
         }
+        let inside: Vec<_> = address_buttons().collect();
+        let tools = px(34 * inside.len() as i32);
         for (group, ids, width) in [
             (a.view, &[DETAILS, TILES][..], 38),
             (a.size, &[LESS, MORE], 34),
             (
                 RECT {
-                    left: a.address.right - px(108),
+                    left: a.address.right - tools - px(6),
                     ..a.address
                 },
-                &[CONSOLE, COPY, PIN],
+                &inside,
                 34,
             ),
         ] {
@@ -384,7 +392,7 @@ impl App {
             self.edit,
             a.address.left + px(12),
             a.address.top + px(7),
-            a.address.right - a.address.left - px(126),
+            a.address.right - a.address.left - tools - px(24),
             px(20),
         );
         place(
@@ -574,7 +582,7 @@ impl App {
                     let _ = EnableWindow(button, path != RECENT);
                 }
             }
-            for id in [PIN, COPY, CONSOLE] {
+            for id in address_buttons() {
                 if let Ok(button) = GetDlgItem(Some(self.hwnd), id as i32) {
                     let enabled = std::path::Path::new(&path).is_absolute();
                     let _ = EnableWindow(button, enabled);
@@ -696,7 +704,7 @@ impl App {
             }
             BACK => self.list.travel(How::Back),
             NEXT => self.list.travel(How::Next),
-            CONSOLE => self.console(),
+            CONSOLE => self.console(""),
             UP => self.list.up(),
             COPY => {
                 self.address();
@@ -845,11 +853,11 @@ impl App {
                     return;
                 }
                 let parent = std::path::Path::new(&path).parent().unwrap();
-                launch(window, &path, &parent.to_string_lossy());
+                launch(window, &path, "", &parent.to_string_lossy());
             });
         }
     }
-    fn console(&self) {
+    fn console(&self, args: &'static str) {
         let dir = self.list.path();
         if !std::path::Path::new(&dir).is_absolute() {
             return;
@@ -860,7 +868,7 @@ impl App {
             // The full path, so that no file in the folder can take its place.
             let system = places::known(&FOLDERID_System).unwrap_or_default();
             let program = format!(r"{system}\WindowsPowerShell\v1.0\powershell.exe");
-            launch(HWND(window as *mut _), &program, &dir);
+            launch(HWND(window as *mut _), &program, args, &dir);
         });
         self.focus_list();
     }
@@ -891,14 +899,15 @@ fn send_path(window: HWND, path: String) {
     }
 }
 
-fn launch(window: HWND, file: &str, dir: &str) {
-    let (file, dir) = (HSTRING::from(file), HSTRING::from(dir));
+fn launch(window: HWND, file: &str, args: &str, dir: &str) {
+    let [file, args, dir] = [file, args, dir].map(HSTRING::from);
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         // Windows reports a failure in its own message.
         fMask: SEE_MASK_NOASYNC,
         hwnd: window,
         lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(args.as_ptr()),
         lpDirectory: PCWSTR(dir.as_ptr()),
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()

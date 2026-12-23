@@ -336,6 +336,26 @@ pub fn resolve(text: &str) -> Option<String> {
     Some(path)
 }
 
+// Lets the user find names without Polish letters and capitals.
+#[allow(dead_code)]
+pub fn fold(text: &str) -> String {
+    let plain = |c: char| match c {
+        'ą' => 'a',
+        'ć' => 'c',
+        'ę' => 'e',
+        'ł' => 'l',
+        'ń' => 'n',
+        'ó' => 'o',
+        'ś' => 's',
+        'ź' | 'ż' => 'z',
+        _ => c,
+    };
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(plain)
+        .collect()
+}
+
 pub fn date(time: u64) -> String {
     if time == 0 {
         return String::new();
@@ -431,6 +451,7 @@ fn formats_and_paths() {
         resolve(r#" "c:/WINDOWS/system32/" "#).as_deref(),
         Some(r"C:\Windows\System32")
     );
+    assert_eq!(fold("ZAŻÓŁĆ Gęślą"), "zazolc gesla");
     assert_eq!(resolve("tekst"), None);
     assert_eq!(wide_path(r"\\nas\dane"), r"\\?\UNC\nas\dane");
 }

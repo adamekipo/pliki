@@ -30,7 +30,7 @@ const PROPERTIES: usize = 9;
 const CREATE: usize = 10;
 const ZIP_OPEN: usize = 11;
 const ZIP_ADD: usize = 12;
-const COPY_PATH: usize = 13;
+pub(crate) const COPY_PATH: usize = 13;
 const UNDO: usize = 14;
 const SELECT_ALL: usize = 15;
 
@@ -245,7 +245,7 @@ fn archive(paths: &[String], add: bool) -> Result<()> {
     Ok(())
 }
 
-fn execute(app: &App, id: usize) -> Result<()> {
+pub(crate) fn execute(app: &App, id: usize) -> Result<()> {
     let hwnd = app.hwnd;
     let list = &app.list;
     let dir = list.path();
