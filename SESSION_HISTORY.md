@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-24 00:52 +0100 — Claude Code (Opus 5.6)
+<!-- session-id: 41866dca-7565-4fe8-b44e-95f13d1cc43d -->
+- Cel: Naprawić miniatury PNG zauważone na zrzucie do README
+- Rezultat: Wydanie 0.10.2: przezroczyste PNG bez kolorowych pikseli na brzegach, miniatury w pełnym rozmiarze, gdy Windows ma tylko mniejszą kopię
+- Zmiany: src/work.rs (przemnażanie kolorów, sprawdzanie rozmiaru kopii, test), src/preview/load.rs, Cargo.toml, Cargo.lock, stan i stack
+- Weryfikacja: check.ps1 kod 0 (20 testów, nowy thumbnails_from_windows), wszystkie 15 testów okien
+- Otwarte / następny krok: Film, opis na GitHubie i LinkedIn
+
 ## 2026-12-24 00:31 +0100 — Claude (Opus 5.6)
 <!-- session-id: bb194071-e8b3-4fe4-bc03-d773b174a7ff -->
 - Cel: Naprawić podgląd filmów wykryty przy nagraniach

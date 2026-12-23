@@ -183,21 +183,28 @@ fn find(key: &Key) -> (Found, bool) {
     let Need::Thumbnail(size) = key.2 else {
         return (detail(key), false);
     };
-    let show = |bitmap| Found::Picture(picture(bitmap));
     if photo(&key.0) {
         // Windows unpacks a whole photo first. Ours is read small from the start.
-        if let Ok(bitmap) = stored(
+        let ready = stored(
             key,
             SIIGBF_RESIZETOFIT | SIIGBF_INCACHEONLY | SIIGBF_THUMBNAILONLY,
-        ) {
-            return (show(bitmap), false);
+        )
+        .map(|bitmap| picture(bitmap, true))
+        .ok();
+        let known = ready.is_some();
+        // Its store also answers with a copy made for smaller icons.
+        if let Some(picture) = ready.filter(|p| p.width.max(p.height) >= size) {
+            return (Found::Picture(picture), false);
         }
-        if let Ok((picture, ..)) = image::small(&key.0, SIZE { cx: size, cy: size }) {
-            return (Found::Picture(picture), true);
+        if let Ok((picture, w, h)) = image::small(&key.0, SIZE { cx: size, cy: size }) {
+            let larger = w.max(h) > size as u32;
+            return (Found::Picture(picture), larger || !known);
         }
     }
     (
-        stored(key, SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY).map_or(Found::Nothing, show),
+        stored(key, SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY).map_or(Found::Nothing, |bitmap| {
+            Found::Picture(picture(bitmap, false))
+        }),
         false,
     )
 }
@@ -230,7 +237,8 @@ fn detail((path, _, need): &Key) -> Found {
     }
 }
 
-pub fn picture(bitmap: HBITMAP) -> Picture {
+// Windows stores photos with colours that alpha hasn't been applied to yet.
+pub fn picture(bitmap: HBITMAP, straight: bool) -> Picture {
     let mut info = BITMAP::default();
     unsafe {
         GetObjectW(
@@ -239,17 +247,94 @@ pub fn picture(bitmap: HBITMAP) -> Picture {
             Some((&mut info as *mut BITMAP).cast()),
         );
     }
-    // Some handlers leave alpha empty in opaque pictures.
-    let alpha = info.bmBitsPixel == 32 && !info.bmBits.is_null() && {
+    let mut alpha = false;
+    if info.bmBitsPixel == 32 && !info.bmBits.is_null() {
         let bytes = info.bmWidthBytes as usize * info.bmHeight as usize;
-        let pixels = unsafe { std::slice::from_raw_parts(info.bmBits.cast::<u32>(), bytes / 4) };
-        let first = pixels.first().map_or(0, |p| p >> 24);
-        first != 0 && first != 255 || pixels.iter().any(|p| p >> 24 != first)
-    };
+        let pixels =
+            unsafe { std::slice::from_raw_parts_mut(info.bmBits.cast::<[u8; 4]>(), bytes / 4) };
+        // Some handlers leave alpha empty in opaque pictures.
+        let first = pixels.first().map_or(0, |p| p[3]);
+        alpha = first != 0 && first != 255 || pixels.iter().any(|p| p[3] != first);
+        let applied = |p: &[u8; 4]| p[..3].iter().all(|colour| *colour <= p[3]);
+        if alpha && (straight || !pixels.iter().all(applied)) {
+            for [b, g, r, a] in pixels {
+                for colour in [b, g, r] {
+                    *colour = ((*colour as u32 * *a as u32 + 127) / 255) as u8;
+                }
+            }
+        }
+    }
     Picture {
         bitmap,
         width: info.bmWidth,
         height: info.bmHeight,
         alpha,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::{Foundation::GENERIC_WRITE, Graphics::Imaging::*, System::Com::*};
+
+    // A blue wash, from clear on the left to solid on the right.
+    fn png(path: &str, w: u32, h: u32) -> Result<()> {
+        let pixels: Vec<u8> = (0..w * h)
+            .flat_map(|n| [210, 90, 47, (n % w * 255 / (w - 1)) as u8])
+            .collect();
+        unsafe {
+            let factory: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let stream = factory.CreateStream()?;
+            stream.InitializeFromFilename(&HSTRING::from(path), GENERIC_WRITE.0)?;
+            let encoder = factory.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+            encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
+            let mut frame = None;
+            encoder.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
+            let frame = frame.unwrap();
+            frame.Initialize(None)?;
+            frame.SetSize(w, h)?;
+            frame.SetPixelFormat(&mut GUID_WICPixelFormat32bppBGRA.clone())?;
+            frame.WritePixels(h, w * 4, &pixels)?;
+            frame.Commit()?;
+            encoder.Commit()
+        }
+    }
+    fn pixels(picture: &Picture) -> &[[u8; 4]] {
+        let mut info = BITMAP::default();
+        unsafe {
+            GetObjectW(
+                picture.bitmap.into(),
+                size_of::<BITMAP>() as i32,
+                Some((&mut info as *mut BITMAP).cast()),
+            );
+            let count = (picture.width * picture.height) as usize;
+            std::slice::from_raw_parts(info.bmBits.cast(), count)
+        }
+    }
+
+    #[test]
+    fn thumbnails_from_windows() {
+        let _com = Com::new();
+        let folder = std::env::temp_dir().join(format!("pliki-miniatury-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("Logo.png").display().to_string();
+        png(&path, 600, 300).unwrap();
+        let ask = |size| (path.clone(), 0, Need::Thumbnail(size));
+        // Windows keeps a copy for 96 pixels, then larger icons are shown.
+        drop(picture(stored(&ask(96), SIIGBF_RESIZETOFIT).unwrap(), true));
+        for size in [96, 144, 200] {
+            let (Found::Picture(found), _) = find(&ask(size)) else {
+                panic!("no thumbnail for {size}");
+            };
+            assert_eq!((found.width, found.height), (size, size / 2));
+            assert!(found.alpha);
+            let wrong = pixels(&found)
+                .iter()
+                .filter(|p| p[..3].iter().any(|colour| *colour > p[3]))
+                .count();
+            assert_eq!(wrong, 0, "colours brighter than alpha at {size}");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

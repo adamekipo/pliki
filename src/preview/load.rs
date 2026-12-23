@@ -113,7 +113,7 @@ fn thumbnail(path: &str, room: SIZE, kind: SIIGBF) -> Content {
             .and_then(|item| item.GetImage(room, kind))
     };
     match result {
-        Ok(bitmap) => match image::fitted(picture(bitmap), room) {
+        Ok(bitmap) => match image::fitted(picture(bitmap, false), room) {
             Ok(picture) => Content::Picture(picture, size_in_pixels(&wide)),
             Err(_) => Content::Nothing,
         },
@@ -223,7 +223,7 @@ fn pdf(path: &str, room: SIZE, page: u32) -> Result<Content> {
         if bitmap.is_invalid() {
             return Err(Error::from(E_FAIL));
         }
-        Ok(Content::Page(picture(bitmap), page, count))
+        Ok(Content::Page(picture(bitmap, false), page, count))
     }
 }
 
