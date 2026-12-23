@@ -28,6 +28,8 @@ Ctrl+Shift+C kopiuje ścieżki wszystkich zaznaczonych plików, każdą w osobne
 
 Skróty na liście: Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, Ctrl+Shift+N (nowy folder), F2 (zmiana nazwy), Delete, Shift+Delete, Alt+Enter (właściwości). Ctrl+Z cofa kolejno kopiowanie, przenoszenie, usuwanie do Kosza, zmianę nazwy, tworzenie folderu i przeciąganie. To samo jest w menu tła jako „Cofnij…”. Cofnięte kopie trafiają do Kosza.
 
+Spacja pokazuje zaznaczony plik w dużym oknie bez uruchamiania programu: obraz, film, dźwięk, PDF albo tekst. Strzałki przechodzą do następnego pliku, Page Down do następnej strony PDF, a spacja lub Escape zamyka podgląd. Kliknięcie filmu zatrzymuje go i wznawia. Program odtwarza tylko formaty obsługiwane przez Windows; dla innych pokazuje klatkę lub ikonę.
+
 Operacje na plikach są rzeczywiste. „Usuń na stałe” prosi o potwierdzenie i pomija Kosz. Shift+Delete również pomija Kosz.
 
 „Policz rozmiary folderów” (Ctrl+Shift+S) liczy zaznaczone foldery, a bez zaznaczenia wszystkie i układa je od największego. Wynik zostaje do F5 albo zamknięcia programu. Znak „>” oznacza, że części folderu nie dało się odczytać.

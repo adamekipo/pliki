@@ -137,7 +137,7 @@ fn find((path, _, need): &Key) -> Found {
     }
 }
 
-fn picture(bitmap: HBITMAP) -> Picture {
+pub fn picture(bitmap: HBITMAP) -> Picture {
     let mut info = BITMAP::default();
     unsafe {
         GetObjectW(

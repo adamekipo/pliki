@@ -450,6 +450,25 @@ impl List {
         send(self.hwnd, LVM_SETSELECTIONMARK, 0, index as isize);
         send(self.hwnd, LVM_ENSUREVISIBLE, index as usize, 0);
     }
+    // What a preview shows: the last touched item, if it is still chosen.
+    pub fn focused_file(&self) -> Option<(String, Entry)> {
+        let both = LVNI_SELECTED | LVNI_FOCUSED;
+        let mut index = self.next_item(-1, both);
+        if index < 0 {
+            index = self.next_item(-1, LVNI_SELECTED);
+        }
+        let entry = self.at(index)?;
+        Some((self.full(&entry), entry))
+    }
+    pub fn step(&self, next: bool) {
+        let index = self.next_item(-1, LVNI_FOCUSED) + if next { 1 } else { -1 };
+        if self.at(index).is_some() {
+            self.select_only(index);
+        }
+    }
+    pub fn on_board(&self) -> bool {
+        self.board.get()
+    }
     pub fn select_all(&self) {
         if self.board.get() {
             return self.select_shown();
@@ -1307,6 +1326,9 @@ impl List {
                     if change.uNewState & LVIS_FOCUSED.0 != 0 {
                         self.look_ahead(change.iItem);
                     }
+                    if let Some(app) = app() {
+                        app.preview_moved();
+                    }
                 }
                 LVN_GETEMPTYMARKUP => {
                     let markup = &mut *(lp.0 as *mut NMLVEMPTYMARKUP);
@@ -1473,7 +1495,7 @@ fn sort_by(column: Column) -> Option<Sort> {
     })
 }
 
-fn blit(dc: HDC, picture: &Picture, x: i32, y: i32) {
+pub fn blit(dc: HDC, picture: &Picture, x: i32, y: i32) {
     let (w, h) = (picture.width, picture.height);
     unsafe {
         let source = CreateCompatibleDC(Some(dc));

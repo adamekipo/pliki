@@ -37,6 +37,8 @@ fn wait(time: u64) {
     pump_until("pause", || start.elapsed() > Duration::from_millis(time));
 }
 
+mod preview;
+
 fn finish(hwnd: HWND) {
     unsafe {
         SendMessageW(hwnd, WM_CLOSE, None, None);

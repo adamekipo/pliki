@@ -9,6 +9,7 @@ mod jump;
 mod list;
 mod menu;
 mod places;
+mod preview;
 mod setup;
 mod shell;
 mod sidebar;
@@ -108,6 +109,7 @@ struct App {
     list: List,
     filter: filter::Bar,
     recorder: places::Recorder,
+    preview: preview::Preview,
     jobs: jobs::Jobs,
     jump: jump::Jump,
     transfers: RefCell<Vec<drop::Transfer>>,
@@ -308,6 +310,7 @@ impl App {
                 list,
                 filter: filter::Bar::new(field),
                 recorder: places::Recorder::new(),
+                preview: preview::Preview::default(),
                 jobs: jobs::Jobs::default(),
                 jump: jump::Jump::default(),
                 transfers: RefCell::default(),
@@ -637,6 +640,7 @@ impl App {
     fn navigated(&self) {
         self.show_filter(false);
         self.recorder.later(&self.list.path());
+        self.close_preview();
         self.address();
         self.focus_list();
     }
@@ -766,6 +770,9 @@ impl App {
         }
         let key = VIRTUAL_KEY(msg.wParam.0 as u16);
         let ctrl = key_down(VK_CONTROL);
+        if let Some(used) = self.preview_key(msg.hwnd, key, ctrl) {
+            return used;
+        }
         if let Some(used) = self.filter_key(msg.hwnd, key, ctrl) {
             return used;
         }
@@ -1037,6 +1044,7 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 WM_SIZE if wp.0 != SIZE_MINIMIZED as usize => app.layout(),
                 OPEN_PATH => app.list.open(&Box::from_raw(lp.0 as *mut String)),
                 OPEN_FILES => app.open_files(),
+                preview::FOLLOW => app.follow_preview(),
                 list::LOADED => {
                     while let Some(event) = app.list.loaded() {
                         match event {
