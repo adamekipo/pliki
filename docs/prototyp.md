@@ -20,6 +20,8 @@ Okno przesuniesz za pasek z nazwą folderu. Podwójne kliknięcie tego paska mak
 
 W zwykłym folderze kliknij prawym przyciskiem na liście plików. Menu dla zaznaczenia zawiera m.in. otwieranie, zmianę nazwy, kopiowanie, wycinanie, właściwości i dwa tryby usuwania. Dla pojedynczego pliku możesz wybrać program. Przy wykrytym 7-Zip dostępne są otwarcie w 7-Zip i dodanie do archiwum. Kliknięcie tła otwiera menu tworzenia folderu, wklejania, kopiowania ścieżki i właściwości. Shift + prawy przycisk otwiera menu Windows. „Ostatnie” i „Ten komputer” mają krótsze menu.
 
+Ctrl+Shift+C kopiuje ścieżki wszystkich zaznaczonych plików, każdą w osobnej linii. Bez zaznaczenia kopiuje ścieżkę folderu.
+
 Skróty na liście: Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, Ctrl+Shift+N (nowy folder), F2 (zmiana nazwy), Delete, Shift+Delete, Alt+Enter (właściwości). Ctrl+Z cofa kolejno kopiowanie, przenoszenie, usuwanie do Kosza, zmianę nazwy, tworzenie folderu i przeciąganie. To samo jest w menu tła jako „Cofnij…”. Cofnięte kopie trafiają do Kosza.
 
 Operacje na plikach są rzeczywiste. „Usuń na stałe” prosi o potwierdzenie i pomija Kosz. Shift+Delete również pomija Kosz.

@@ -489,6 +489,8 @@ fn operations() -> Result<()> {
     isolated("smoke::operations", operations_inside)
 }
 
+mod paths;
+
 fn isolated(test: &str, inside: fn() -> Result<()>) -> Result<()> {
     use windows::Win32::System::{StationsAndDesktops::*, Threading::*};
     if std::env::var_os("EXPLORER_TEST_STATION").is_some() {

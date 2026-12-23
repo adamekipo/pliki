@@ -12,7 +12,9 @@ use std::{
 use windows::{
     Win32::{
         Foundation::*,
-        System::{DataExchange::GetClipboardSequenceNumber, Diagnostics::Debug::MessageBeep},
+        System::{
+            DataExchange::*, Diagnostics::Debug::MessageBeep, Memory::*, Ole::CF_UNICODETEXT,
+        },
         UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
     core::{Error, HRESULT, HSTRING, Interface, PCSTR, PCWSTR, PSTR, Result, s, w},
@@ -99,9 +101,12 @@ impl Popup {
             if real {
                 menu.line(CUT, "Wytnij\tCtrl+X")?;
             }
-            if count == 1 {
-                menu.line(COPY_PATH, "Kopiuj ścieżkę")?;
-            }
+            let label = if count == 1 {
+                "Kopiuj ścieżkę\tCtrl+Shift+C".into()
+            } else {
+                format!("Kopiuj ścieżki ({count})\tCtrl+Shift+C")
+            };
+            menu.line(COPY_PATH, &label)?;
             menu.line(0, "")?;
             if real {
                 menu.line(RECYCLE, "Usuń do Kosza\tDel")?;
@@ -114,7 +119,7 @@ impl Popup {
             if let Some(undo) = undo {
                 menu.line(UNDO, &format!("Cofnij {undo}\tCtrl+Z"))?;
             }
-            menu.line(COPY_PATH, "Kopiuj ścieżkę folderu")?;
+            menu.line(COPY_PATH, "Kopiuj ścieżkę folderu\tCtrl+Shift+C")?;
             menu.line(0, "")?;
         }
         menu.line(PROPERTIES, "Właściwości\tAlt+Enter")?;
@@ -281,12 +286,7 @@ pub(crate) fn execute(app: &App, id: usize) -> Result<()> {
             SHMultiFileProperties(&shell::data(&paths)?, 0)?;
         },
         PROPERTIES => verb(s!("properties"))?,
-        COPY_PATH => unsafe {
-            SetWindowTextW(app.edit, &HSTRING::from(&paths[0]))?;
-            crate::select_all(app.edit);
-            SendMessageW(app.edit, WM_COPY, None, None);
-            app.address();
-        },
+        COPY_PATH => copy_text(hwnd, &paths.join("\r\n"))?,
         OPEN_WITH => unsafe {
             let text = HSTRING::from(&paths[0]);
             SHOpenWithDialog(
@@ -309,6 +309,30 @@ pub(crate) fn execute(app: &App, id: usize) -> Result<()> {
         _ => {}
     }
     Ok(())
+}
+
+// One path in a line, ready to paste into a message or a prompt.
+fn copy_text(hwnd: HWND, text: &str) -> Result<()> {
+    let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    unsafe {
+        OpenClipboard(Some(hwnd))?;
+        let copy = || -> Result<()> {
+            EmptyClipboard()?;
+            let memory = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2)?;
+            let place = GlobalLock(memory).cast::<u16>();
+            if place.is_null() {
+                return Err(Error::from_thread());
+            }
+            place.copy_from_nonoverlapping(units.as_ptr(), units.len());
+            let _ = GlobalUnlock(memory);
+            // The clipboard owns the memory from now on.
+            SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(memory.0)))?;
+            Ok(())
+        };
+        let result = copy();
+        let _ = CloseClipboard();
+        result
+    }
 }
 
 fn run(app: &App, id: usize) {
@@ -340,6 +364,7 @@ pub fn report(hwnd: HWND, error: Error) {
 
 pub fn shortcut(app: &App, key: VIRTUAL_KEY, ctrl: bool, shift: bool, alt: bool) -> bool {
     let id = match key {
+        VK_C if ctrl && shift => COPY_PATH,
         VK_C if ctrl => COPY,
         VK_X if ctrl => CUT,
         VK_V if ctrl => PASTE,
