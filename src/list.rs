@@ -196,6 +196,9 @@ pub struct List {
     dpi: i32,
     path: RefCell<String>,
     files: RefCell<Files>,
+    // Everything in the folder, and the parts of names that are looked for.
+    whole: RefCell<Files>,
+    filter: RefCell<Vec<String>>,
     cache: RefCell<Vec<(String, Files)>>,
     back: RefCell<Vec<String>>,
     next: RefCell<Vec<String>>,
@@ -300,6 +303,8 @@ impl List {
             dpi,
             path: RefCell::default(),
             files: RefCell::default(),
+            whole: RefCell::default(),
+            filter: RefCell::default(),
             cache: RefCell::default(),
             back: RefCell::default(),
             next: RefCell::default(),
@@ -695,6 +700,8 @@ impl List {
         self.end_frame();
         self.hover.set(-1);
         self.remember(path, files.clone());
+        self.filter.borrow_mut().clear();
+        let files = self.sift(files);
         let child = files.iter().position(|f| f.folder && self.full(f) == old);
         self.state(-1, LVIS_SELECTED.0 | LVIS_FOCUSED.0, 0);
         send(self.hwnd, LVM_SETITEMCOUNT, 0, 0);
@@ -723,12 +730,13 @@ impl List {
             self.changed();
             return;
         }
+        let files = self.sift(files);
         if **self.files.borrow() != *files {
             self.end_frame();
             let chosen: HashSet<_> = self.selected().into_iter().map(|(p, _)| p).collect();
             let focused = self.at(self.next_item(-1, LVNI_FOCUSED));
             let focused = focused.map(|f| self.full(&f));
-            self.remember(&self.path(), files.clone());
+            self.remember(&self.path(), self.whole.borrow().clone());
             self.state(-1, LVIS_SELECTED.0 | LVIS_FOCUSED.0, 0);
             *self.files.borrow_mut() = files.clone();
             self.set_columns();
@@ -751,6 +759,14 @@ impl List {
             self.show_now();
         }
         let wanted = self.wanted.borrow().clone();
+        if let Some((name, _)) = &wanted
+            && !files.iter().any(|f| f.name == *name)
+            && self.holds(name)
+            && let Some(app) = app()
+        {
+            // A new or renamed item does not match, so show everything.
+            return app.show_filter(false);
+        }
         if let Some((name, edit)) = wanted
             && let Some(i) = files.iter().position(|f| f.name == name)
         {
@@ -759,6 +775,38 @@ impl List {
             if edit {
                 self.rename();
             }
+        }
+    }
+    fn holds(&self, name: &str) -> bool {
+        self.whole.borrow().iter().any(|f| f.name == name)
+    }
+    // Keeps all the files and gives those that match the filter.
+    fn sift(&self, files: Files) -> Files {
+        *self.whole.borrow_mut() = files.clone();
+        let parts = self.filter.borrow();
+        if parts.is_empty() {
+            return files;
+        }
+        let matches = |f: &&Entry| {
+            let name = disk::fold(&f.name);
+            parts.iter().all(|part| name.contains(part))
+        };
+        Rc::new(files.iter().filter(matches).cloned().collect())
+    }
+    pub fn set_filter(&self, text: &str) {
+        let parts = disk::fold(&text.replace('*', " "));
+        let parts = parts.split_whitespace().map(String::from).collect();
+        if self.filter.replace(parts) != *self.filter.borrow() {
+            let files = self.whole.borrow().clone();
+            self.update(files);
+        }
+    }
+    pub fn filtered(&self) -> (usize, usize) {
+        (self.files.borrow().len(), self.whole.borrow().len())
+    }
+    pub fn choose_first(&self) {
+        if self.next_item(-1, LVNI_SELECTED) < 0 {
+            self.select_only(0);
         }
     }
     pub fn want(&self, name: &str, edit: bool) {
@@ -875,7 +923,7 @@ impl List {
             matches!(by, Sort::Time | Sort::Size)
         };
         self.sorts.borrow_mut().insert(path, (by, down));
-        let mut files = self.files.borrow().clone();
+        let mut files = self.whole.borrow().clone();
         disk::sort(Rc::<Vec<Entry>>::make_mut(&mut files), by, down);
         self.update(files);
         self.set_columns();
@@ -1251,7 +1299,11 @@ impl List {
                     if self.path.borrow().is_empty() {
                         return 0;
                     }
-                    let text = "Ten folder jest pusty.";
+                    let text = if self.filter.borrow().is_empty() {
+                        "Ten folder jest pusty."
+                    } else {
+                        "Żadna nazwa nie pasuje do filtra."
+                    };
                     markup.dwFlags = EMF_CENTERED;
                     for (i, unit) in text.encode_utf16().chain([0]).enumerate() {
                         markup.szMarkup[i] = unit;

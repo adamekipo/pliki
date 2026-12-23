@@ -14,6 +14,8 @@ Pozycję z „Ostatnich” ukryjesz z menu pod prawym przyciskiem. Plik zostaje 
 
 Widok „Szczegóły” pokazuje kolumnę „Długość” w folderach z nagraniami. Dostępność czasu trwania zależy od obsługi formatu przez Windows. Rozmiar miniatur zmienisz ikonami lupy.
 
+Ctrl+F albo ikona lejka zawęża otwarty folder do nazw zawierających wpisane fragmenty, np. `faktura` albo `.mov`. Wielkość liter i polskie znaki nie mają znaczenia. Enter przechodzi do listy, Escape pokazuje znowu wszystko.
+
 Okno przesuniesz za pasek z nazwą folderu. Podwójne kliknięcie tego paska maksymalizuje okno.
 
 ## Menu pod prawym przyciskiem

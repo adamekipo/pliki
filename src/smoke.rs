@@ -210,6 +210,8 @@ fn navigation() -> Result<()> {
 }
 
 // The caption is ours, so dragging, resizing and its buttons need a check.
+mod filter;
+
 fn check_window(a: &App) -> Result<()> {
     let hit = |x: i32, y: i32| unsafe {
         let mut p = POINT { x, y };

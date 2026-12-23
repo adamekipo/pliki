@@ -3,6 +3,7 @@
 mod copy;
 mod disk;
 mod drop;
+mod filter;
 mod jobs;
 mod list;
 mod menu;
@@ -56,6 +57,7 @@ const OPEN_PATH: u32 = WM_APP + 8;
 const BUTTONS: &[(usize, &str, &str)] = &[
     (BACK, "\u{e72b}", "Wstecz (Alt+←)"),
     (NEXT, "\u{e72a}", "Dalej (Alt+→)"),
+    (filter::BUTTON, "\u{e71c}", "Filtruj ten folder (Ctrl+F)"),
     (UP, "\u{e74a}", "Folder wyżej (Alt+↑)"),
     (CONSOLE, "\u{e756}", "Otwórz tu PowerShell"),
     (CLAUDE, "\u{e99a}", "Otwórz tu Claude Code"),
@@ -101,6 +103,7 @@ struct App {
     dpi: i32,
     sidebar: Sidebar,
     list: List,
+    filter: filter::Bar,
     recorder: places::Recorder,
     jobs: jobs::Jobs,
     transfers: RefCell<Vec<drop::Transfer>>,
@@ -251,6 +254,7 @@ impl App {
                 );
             }
             let edit = child(110, w!("EDIT"), "", ES_AUTOHSCROLL as u32)?;
+            let field = child(filter::FIELD, w!("EDIT"), "", ES_AUTOHSCROLL as u32)?;
             let tree = child(
                 111,
                 WC_TREEVIEWW,
@@ -298,6 +302,7 @@ impl App {
                 dpi,
                 sidebar,
                 list,
+                filter: filter::Bar::new(field),
                 recorder: places::Recorder::new(),
                 jobs: jobs::Jobs::default(),
                 transfers: RefCell::default(),
@@ -409,8 +414,9 @@ impl App {
             pane.left,
             pane.top,
             pane.right - pane.left,
-            pane.bottom - pane.top,
+            pane.bottom - pane.top - self.filter_height(),
         );
+        self.layout_filter();
         self.list.fit();
         unsafe {
             let _ = InvalidateRect(Some(self.button(MAXIMIZE)), None, false);
@@ -475,6 +481,7 @@ impl App {
                 theme::shape(dc, &a.address, radius, theme::PAPER, theme::FROST);
             }
             theme::shape(dc, &a.view, radius, theme::PAPER, theme::FROST);
+            self.paint_filter(dc);
             theme::shape(dc, &a.size, radius, theme::PAPER, theme::FROST);
             let (x, y) = (dirty.left, dirty.top);
             let _ = BitBlt(screen, x, y, w, h, Some(dc), x, y, SRCCOPY);
@@ -621,6 +628,7 @@ impl App {
         focus(self.list.hwnd);
     }
     fn navigated(&self) {
+        self.show_filter(false);
         self.recorder.later(&self.list.path());
         self.address();
         self.focus_list();
@@ -705,6 +713,7 @@ impl App {
                 }
             }
             BACK => self.list.travel(How::Back),
+            filter::BUTTON => self.show_filter(true),
             NEXT => self.list.travel(How::Next),
             CONSOLE => self.console(""),
             CLAUDE => self.console("-NoExit -Command claude"),
@@ -749,6 +758,9 @@ impl App {
         }
         let key = VIRTUAL_KEY(msg.wParam.0 as u16);
         let ctrl = key_down(VK_CONTROL);
+        if let Some(used) = self.filter_key(msg.hwnd, key, ctrl) {
+            return used;
+        }
         let alt = key_down(VK_MENU);
         let tree = self.sidebar.hwnd;
         if matches!(key, VK_BROWSER_BACK | VK_BROWSER_FORWARD) {
@@ -1021,6 +1033,10 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                             None => {}
                         }
                     }
+                    app.refresh_filter();
+                }
+                WM_COMMAND if wp.0 == (EN_CHANGE as usize) << 16 | filter::FIELD => {
+                    app.filter_changed();
                 }
                 list::FOUND => app.list.found(),
                 list::CHANGED => app.list.notified(wp, lp),
