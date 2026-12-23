@@ -4,10 +4,11 @@ Ostatnia aktualizacja: 2026-12-23
 
 ## Potwierdzony stack produktu
 
-- Rust 2024, Windows 10 x64 MSVC. Pakiet Cargo `explorer-rust` 0.1.2, profil release z thin LTO. Zobacz `Cargo.toml`, `Cargo.lock`.
+- Rust 2024, Windows 10 x64 MSVC. Pakiet Cargo `explorer-rust` 0.2.0, profil release z thin LTO. Zobacz `Cargo.toml`, `Cargo.lock`.
 - `src/menu.rs` obsługuje WM_CONTEXTMENU przez SetWindowSubclass, buduje menu Win32 i wywołuje operacje powłoki na żądanie. Opcjonalne programy 7-Zip `7zFM.exe` i `7zG.exe` wykryto w `C:\Program Files\7-Zip`. `src/sidebar.rs` używa TreeView, wątków Rust i kanału mpsc do wczytywania gałęzi.
 - Własne ulubione i historia w JSON przez serde_json, skróty Windows przez IShellLinkW. `src/places.rs` obsługuje dane, `src/recent.rs` wyświetla je w Win32 ListView i pobiera w osobnym wątku. IColumnManager i PKEY_Media_Duration w `src/shell.rs` dodają kolumnę długości.
 - GUI Win32 i Windows Shell przez windows-rs 0.62.2. `src/main.rs` obsługuje okno, `src/shell.rs` osadza IExplorerBrowser, `src/sidebar.rs` pobiera dyski i korzysta z serde_json do odczytu lokalnej konfiguracji Dropboxa. `build.rs` osadza `app.manifest` przez linker MSVC.
+- Wygląd: `src/theme.rs` rysuje przez GDI i GDI+ (zaokrąglenia), ikony z czcionki Segoe MDL2 Assets. Własny pasek tytułu przez WM_NCCALCSIZE i WM_NCHITTEST w `src/main.rs`. Drzewo przez NM_CUSTOMDRAW w `src/sidebar.rs`. `build.rs` osadza `assets/pliki.ico` jako plik .res, bez rc.exe.
 - Uruchomienie przez `Pliki.exe` lub `cargo run --release`. Opcjonalny argument to ścieżka folderu. `cargo build --release --locked` generuje `target\release\explorer-rust.exe`. Kopię w katalogu głównym odświeża `Copy-Item .\target\release\explorer-rust.exe .\Pliki.exe`.
 
 *Zasada dla agenta: nie wpisuj języka, frameworka, bazy danych ani hostingu na podstawie domysłów lub samej nazwy projektu. Uzupełnij tę sekcję dopiero po znalezieniu faktycznych plików projektu (np. `package.json`, `pyproject.toml`, `requirements.txt`, `composer.json`, `Cargo.toml`, `Dockerfile` itp.).*
@@ -17,6 +18,8 @@ Ostatnia aktualizacja: 2026-12-23
 - Python 3 ze standardową biblioteką. `python tools/session_context.py` wypisuje stan i dwa najnowsze wpisy historii w UTF-8.
 - Windows PowerShell. `.\tools\test_workspace.ps1` tworzy dane testowe, `-Large` dodaje 5000 plików, a `-Clean $katalog` sprząta wskazany zestaw.
 - Lokalny Rust 1.100.1, Cargo, rustfmt i Clippy w ignorowanym `.tools`. W bieżącej sesji PowerShell wykonaj `.\tools\rust-env.ps1` przed użyciem Cargo. Na komputerze wykryto VS 2019 Build Tools i Windows SDK 10.0.19041.0.
+- Git, gałąź `main`. Tag `v0.1.2` to stan przed zmianą wyglądu. Do pliku EXE wracasz przez przebudowę danej wersji.
+- `.\tools\screenshot.ps1` zapisuje obraz okna. `python tools/make_icon.py` tworzy ikonę i wymaga Pillow (sprawdzono 11.2.1).
 - `.\tools\check.ps1` wykonuje fmt, clippy i test. Osobny test okna w trybie release opisano w `docs/prototyp.md`. Oba sprawdzono na Windows 10.
 
 - Pomocniczy skrypt `tools/record_session.py` (wykorzystuje wyłącznie standardową bibliotekę Python 3, bez zewnętrznych zależności pip). Służy do automatycznego dopisywania podsumowań sesji do `SESSION_HISTORY.md`.

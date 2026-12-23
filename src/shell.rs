@@ -1,3 +1,4 @@
+use crate::theme;
 use std::{cell::RefCell, rc::Rc};
 use windows::{
     Win32::{
@@ -9,7 +10,7 @@ use windows::{
             WindowsAndMessaging::*,
         },
     },
-    core::{HSTRING, PWSTR, Ref, Result, implement},
+    core::{HSTRING, Interface, PWSTR, Ref, Result, implement},
 };
 
 pub const NAVIGATED: u32 = WM_APP + 1;
@@ -51,6 +52,16 @@ impl Navigation {
             }
         }
         Ok(())
+    }
+}
+
+// The folder view accepts colors but returns E_NOTIMPL for the row height.
+pub fn style(view: &IShellView) {
+    if let Ok(look) = view.cast::<IVisualProperties>() {
+        unsafe {
+            let _ = look.SetColor(VPCF_TEXT, theme::INK);
+            let _ = look.SetColor(VPCF_SUBTEXT, theme::MUTED);
+        }
     }
 }
 

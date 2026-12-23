@@ -54,6 +54,7 @@ fn navigation() -> Result<()> {
         let a = app().unwrap();
         let at = |path: &str| text(a.edit) == path;
         pump_until("computer", || !text(a.edit).is_empty());
+        check_window(&a)?;
         let drive = std::path::Path::new(&root)
             .ancestors()
             .last()
@@ -220,6 +221,32 @@ fn navigation() -> Result<()> {
         SendMessageW(hwnd, WM_CLOSE, None, None);
         OleUninitialize();
     }
+    Ok(())
+}
+
+// The caption is ours, so dragging, resizing and its buttons need a check.
+fn check_window(a: &App) -> Result<()> {
+    let hit = |x: i32, y: i32| unsafe {
+        let mut p = POINT { x, y };
+        let _ = ClientToScreen(a.hwnd, &mut p);
+        let l = LPARAM(((p.y as u16 as isize) << 16) | p.x as u16 as isize);
+        SendMessageW(a.hwnd, WM_NCHITTEST, None, Some(l)).0 as u32
+    };
+    assert_eq!(hit(a.px(400), a.px(2)), HTTOP);
+    assert_eq!(hit(a.px(400), a.px(25)), HTCAPTION);
+    assert_eq!(hit(a.px(400), a.px(95)), HTCLIENT);
+    let button = a.button(MAXIMIZE);
+    unsafe {
+        SendMessageW(button, WM_MOUSEMOVE, None, Some(LPARAM(0x50005)));
+        assert_eq!(a.hover.get(), MAXIMIZE);
+        SendMessageW(button, WM_MOUSELEAVE, None, None);
+        assert_eq!(a.hover.get(), 0);
+        for zoomed in [true, false] {
+            SendMessageW(button, BM_CLICK, None, None);
+            pump_until("maximize", || IsZoomed(a.hwnd).as_bool() == zoomed);
+        }
+    }
+    println!("OK: pasek tytułu, najechanie, maksymalizacja i przywrócenie");
     Ok(())
 }
 

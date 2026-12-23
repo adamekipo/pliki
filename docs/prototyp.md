@@ -1,14 +1,16 @@
 # Pierwszy prototyp eksploratora
 
-Uruchom `Pliki.exe`. Kliknij dysk po lewej i dwukrotnie kliknij folder na liście. Wróć przyciskiem „Wyżej”, przez Alt+↑ lub Backspace. F6 przenosi do drzewa, w którym działają strzałki i Enter. Ctrl+L zaznacza ścieżkę. Możesz ją skopiować lub wpisać inną i zatwierdzić Enterem.
+Uruchom `Pliki.exe`. Kliknij dysk po lewej i dwukrotnie kliknij folder na liście. Wróć przyciskiem ↑, przez Alt+↑ lub Backspace. F6 przenosi do drzewa, w którym działają strzałki i Enter. Ctrl+L zaznacza ścieżkę. Możesz ją skopiować lub wpisać inną i zatwierdzić Enterem.
 
 Drzewo po lewej rozwija ścieżkę od dysku do aktualnego folderu, zaznacza go i wczytuje jego podfoldery w tle. Kliknięcie strzałki przy folderze rozwija gałąź bez zmiany katalogu. F5 na liście odświeża widok i drzewo, np. po zmianach w innym programie.
 
-☆ dodaje bieżący folder do „Ulubionych”, ★ usuwa go z listy. Zwykłe skróty systemowe są w sekcji „Foldery”.
+Gwiazdka w polu adresu dodaje bieżący folder do „Ulubionych”, a wypełniona usuwa go z listy. Ikona obok kopiuje ścieżkę i na chwilę pokazuje ptaszek. Po najechaniu na przycisk pojawia się jego opis. Zwykłe skróty systemowe są w sekcji „Foldery”.
 
 „Ostatnie” pokazują do 50 różnych plików i folderów, od najnowszego. Dwuklik lub Enter otwiera pozycję, F5 odświeża listę. Aplikacja łączy historię odwiedzonych folderów i plików otwartych z tej listy z dostępnymi skrótami z katalogu Recent systemu Windows. Uwzględnia późniejsze modyfikacje znanych plików. Programy, które nie zgłaszają plików Windows, mogą nie trafić do historii. Dane aplikacji są w `%LOCALAPPDATA%\ExplorerRust\favorites.json` oraz `visits.json`.
 
-Widok „Szczegóły” dodaje kolumnę „Długość” po wczytaniu folderu. Dostępność czasu trwania zależy od obsługi formatu przez Windows. Rozmiar miniatur zmienisz przez − i +.
+Widok „Szczegóły” dodaje kolumnę „Długość” po wczytaniu folderu. Dostępność czasu trwania zależy od obsługi formatu przez Windows. Rozmiar miniatur zmienisz ikonami lupy.
+
+Okno przesuniesz za pasek z nazwą folderu. Podwójne kliknięcie tego paska maksymalizuje okno.
 
 ## Menu pod prawym przyciskiem
 
@@ -36,6 +38,10 @@ Po próbie wykonaj `.\tools\test_workspace.ps1 -Clean $katalog`.
 2. Na komputerze docelowym otwórz ten folder. Zmierz czas od polecenia otwarcia do wyświetlenia pierwszych nazw. Wykonaj trzy otwarcia w tej samej wersji aplikacji i zapisz osobno pierwszy oraz kolejne wyniki.
 3. W oddzielnej próbie wróć poziom wyżej od razu po otwarciu dużego folderu i wejdź do `Pusty folder`. Sprawdź, czy możesz nawigować podczas wczytywania i czy spóźnione wyniki nie zastępują zawartości aktualnego folderu.
 4. Zapisz wersję aplikacji, tryb kompilacji, czasy i wynik próby nawigacji w podsumowaniu sesji. Posprzątaj poleceniem `.\tools\test_workspace.ps1 -Clean $katalog`.
+
+## Zrzut okna
+
+`.\tools\screenshot.ps1 -Folder C:\Windows -Output zrzut.png` uruchamia wersję release, zapisuje obraz jej okna i zamyka ją. Nie rusza myszy ani zapisanej historii. `-Recent` pokazuje „Ostatnie”, `-Width` i `-Height` zmieniają rozmiar, `-Click 106` wciska przycisk o podanym identyfikatorze z `src/main.rs`.
 
 ## Automatyczna próba okna
 

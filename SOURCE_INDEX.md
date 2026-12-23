@@ -14,7 +14,8 @@ Indeks opiera się na rolach i ścieżkach plików. Aktualizuj go, gdy do projek
 
 ## UI / UX / Assety graficzne
 
-- *Brak zaindeksowanych materiałów na starcie.*
+- Wariant „Szron” wybrany przez użytkownika 2026-12-23. Paleta, czcionki i rysowanie są w `src/theme.rs`, układ okna w `App::areas` i `App::layout` w `src/main.rs`.
+- `assets/pliki.ico` to ikona aplikacji, tworzy ją `tools/make_icon.py`.
 - *(Przykłady wpisów w toku prac: linki do makiet Figma, katalogi z grafikami `assets/`, zrzuty ekranów)*
 
 ## Zasada korzystania

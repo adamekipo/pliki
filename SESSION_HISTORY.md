@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-23 16:47 +0100 — Claude
+<!-- session-id: b1a6dee9-d254-4954-b64f-b83050ef982a -->
+- Cel: Git i nowy wygląd aplikacji
+- Rezultat: Repozytorium Git z tagiem v0.1.2. Wdrożony wybrany przez użytkownika wariant Szron, wersja 0.2.0, Pliki.exe zaktualizowany.
+- Zmiany: src/theme.rs, src/main.rs, src/sidebar.rs, src/recent.rs, src/shell.rs, src/smoke.rs, build.rs, assets/pliki.ico, tools/screenshot.ps1, tools/make_icon.py, dokumentacja
+- Weryfikacja: check.ps1 i test okna release OK, 5000 plików 195/165/165 ms. Zrzuty okna: folder, Ostatnie, miniatury, 820x420, maksymalizacja. EXE zgodny.
+- Otwarte / następny krok: Ocena użytkownika. Nie sprawdzono skalowania innego niż 100%.
+
 ## 2026-12-23 16:32 +0100 — Codex
 <!-- session-id: 4a67b1ab-7f4e-462d-a4e4-fb6f308fc4ec -->
 - Cel: Boczne przyciski myszy i zamknięcie sesji

@@ -5,15 +5,16 @@ Ostatnia aktualizacja: 2026-12-23
 ## Bieżący stan
 
 - Cel użytkownika to prosty, osobisty eksplorator plików w Rust dla Windows 10 x64.
-- Prototyp 0.1.2 w Rust i windows-rs na Windows 10 x64. Uruchom `Pliki.exe` z katalogu projektu. Budowanie i testy opisują `TECH_STACK.md` oraz `docs/prototyp.md`.
+- Wersja 0.2.0 w Rust i windows-rs. Uruchom `Pliki.exe` z katalogu projektu. Budowanie i testy opisują `TECH_STACK.md` oraz `docs/prototyp.md`.
+- Projekt jest w Gicie na gałęzi `main`, bez zdalnego repozytorium. Tag `v0.1.2` to stan sprzed zmiany wyglądu, `v0.2.0` to nowy wygląd.
 
 ## Ostatni rezultat
 
-- Boczne przyciski myszy Wstecz i Dalej korzystają z historii folderów. Automatyczny test okna potwierdził oba kierunki i zaznaczenie po powrocie. Pliki.exe zaktualizowany, tekst drzewa nadal 13 px. Sesja zakończona, następny krok to ocena na fizycznej myszy użytkownika.
-
-- Drzewo rozwija bieżącą ścieżkę i wczytuje podfoldery w tle. Przycisk ulubionych pokazuje samą gwiazdkę. W widoku folderu działa własne menu, Shift + prawy klik otwiera pełne menu Windows. Historia zawiera do 50 pozycji.
-- Kontrola Rust i automatyczny test okna release przeszły. Zweryfikowano rozwijanie i zaznaczenie, obsługę komunikatów prawego przycisku na tle i pozycji listy oraz tworzenie folderów o różnych nazwach. Dla 5000 plików pierwsza nazwa w ostatniej serii była dostępna po 465, 329 i 305 ms.
+- Użytkownik wybrał wariant wyglądu „Szron” spośród czterech makiet: chłodne jasne tło, lista plików jako biała karta, kobaltowy akcent. Własny pasek tytułu z nazwą folderu, pole adresu z kopiowaniem i gwiazdką, ikony z opisami po najechaniu, ikona aplikacji. Tekst drzewa nadal 13 px.
+- `check.ps1` bez ostrzeżeń, test okna release przeszedł. Obejmuje teraz też przeciąganie, maksymalizację i najechanie na przycisk. Dla 5000 plików pierwsza nazwa była dostępna po 195, 165 i 165 ms.
 
 ## Otwarte sprawy i następny krok
 
-- Użytkownik sam testuje interfejs. Bez ręcznych testów przez Computer Use. Zebrać uwagi o menu i jego komendach, w tym 7-Zip. Przy dalszej optymalizacji oddzielić koszt uzupełniania dużej gałęzi od czasu otwarcia folderu.
+- Użytkownik sam testuje interfejs. Bez ręcznych testów przez Computer Use. Zebrać uwagi do wyglądu, menu i jego komend, w tym 7-Zip.
+- Nie sprawdzono skalowania ekranu innego niż 100%. Wysokości wierszy listy plików nie da się zmienić przez IVisualProperties (E_NOTIMPL).
+- Gałąź `szkic/petrol` zawiera niedziałający szkic odrzuconego wariantu „Teczka”.

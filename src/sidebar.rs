@@ -1,6 +1,7 @@
 use crate::{
     places,
     shell::{PC, take_string},
+    theme::{self, Fonts},
 };
 use std::{
     cell::RefCell,
@@ -17,6 +18,7 @@ const BATCH: usize = 256;
 use windows::{
     Win32::{
         Foundation::*,
+        Graphics::Gdi::*,
         Storage::FileSystem::*,
         UI::{Controls::*, Shell::*, WindowsAndMessaging::*},
     },
@@ -101,6 +103,8 @@ impl Sidebar {
     pub fn new(hwnd: HWND, scale: i32) -> Self {
         unsafe {
             let _ = SetWindowTheme(hwnd, w!("Explorer"), PCWSTR::null());
+            send(hwnd, TVM_SETBKCOLOR, 0, theme::FROST.0 as isize);
+            send(hwnd, TVM_SETTEXTCOLOR, 0, theme::INK.0 as isize);
             send(hwnd, TVM_SETITEMHEIGHT, (32 * scale / 96) as usize, 0);
             let mut info = SHFILEINFOW::default();
             let list = SHGetFileInfoW(
@@ -114,8 +118,8 @@ impl Sidebar {
             send(
                 hwnd,
                 TVM_SETEXTENDEDSTYLE,
-                TVS_EX_DOUBLEBUFFER as usize,
-                TVS_EX_DOUBLEBUFFER as isize,
+                (TVS_EX_DOUBLEBUFFER | TVS_EX_AUTOHSCROLL) as usize,
+                (TVS_EX_DOUBLEBUFFER | TVS_EX_AUTOHSCROLL) as isize,
             );
             let (sender, receiver) = mpsc::channel();
             let mut bar = Self {
@@ -171,6 +175,112 @@ impl Sidebar {
             self.paths.borrow_mut().push((id, path));
             id
         }
+    }
+
+    // Draws whole rows. The control keeps geometry, hit testing and keyboard support.
+    pub fn draw(&self, event: &NMTVCUSTOMDRAW, fonts: &Fonts, dpi: i32) -> u32 {
+        let draw = &event.nmcd;
+        if draw.dwDrawStage == CDDS_PREPAINT {
+            return CDRF_NOTIFYITEMDRAW;
+        }
+        if draw.dwDrawStage != CDDS_ITEMPREPAINT || draw.rc.bottom <= draw.rc.top {
+            return CDRF_DODEFAULT;
+        }
+        let px = |n: i32| n * dpi / 96;
+        let id = draw.dwItemSpec as isize;
+        let parent = send(self.hwnd, TVM_GETNEXTITEM, TVGN_PARENT as usize, id);
+        let mut buffer = [0u16; 300];
+        let mut item = TVITEMW {
+            mask: TVIF_TEXT | TVIF_CHILDREN | TVIF_STATE,
+            hItem: HTREEITEM(id),
+            stateMask: TREE_VIEW_ITEM_STATE_FLAGS(TVIS_SELECTED.0 | TVIS_EXPANDED.0),
+            pszText: PWSTR(buffer.as_mut_ptr()),
+            cchTextMax: buffer.len() as i32,
+            ..Default::default()
+        };
+        send(self.hwnd, TVM_GETITEMW, 0, &mut item as *mut _ as isize);
+        // TVM_GETITEMRECT receives the item handle in the rectangle itself.
+        let mut text = RECT::default();
+        unsafe {
+            (&mut text as *mut RECT).cast::<isize>().write_unaligned(id);
+        }
+        send(self.hwnd, TVM_GETITEMRECT, 1, &mut text as *mut _ as isize);
+        let selected = item.state.0 & TVIS_SELECTED.0 != 0;
+        let has = |flag: NMCUSTOMDRAW_DRAW_STATE_FLAGS| draw.uItemState.0 & flag.0 != 0;
+        let dc = draw.hdc;
+        theme::fill(dc, &draw.rc, theme::FROST);
+        let row = theme::inset(draw.rc, px(8), px(1));
+        if selected {
+            theme::round(dc, &row, px(7), theme::PAPER);
+            if has(CDIS_FOCUS) {
+                let ring = theme::inset(row, px(2), px(2));
+                theme::round(dc, &ring, px(5), theme::ACCENT);
+                let inner = theme::inset(ring, px(1), px(1));
+                theme::round(dc, &inner, px(4), theme::PAPER);
+            }
+        } else if has(CDIS_HOT) {
+            theme::round(dc, &row, px(7), theme::HOVER);
+        }
+        let quiet = if selected {
+            theme::ACCENT_INK
+        } else {
+            theme::MUTED
+        };
+        let icon_left = text.left - px(23);
+        let column = |left: i32, width: i32| RECT {
+            left,
+            right: left + width,
+            ..draw.rc
+        };
+        if item.cChildren.0 > 0 {
+            let open = item.state.0 & TVIS_EXPANDED.0 != 0;
+            let arrow = if open { "\u{e70d}" } else { "\u{e76c}" };
+            let area = column(icon_left - px(19), px(18));
+            theme::label(dc, arrow, &area, fonts.small_icon, quiet, DT_CENTER);
+        }
+        let root = parent == 0;
+        let icon = if root && id == self.fav.0 {
+            "\u{e735}"
+        } else if root && id == self.drives.0 {
+            "\u{e7f4}"
+        } else if root && self.paths.borrow().get(1).is_some_and(|(h, _)| h.0 == id) {
+            "\u{e81c}"
+        } else if parent == self.drives.0 {
+            "\u{eda2}"
+        } else {
+            ""
+        };
+        let icon_color = if selected {
+            theme::ACCENT_INK
+        } else if root || parent == self.drives.0 {
+            theme::MUTED
+        } else {
+            theme::FOLDER
+        };
+        let area = column(icon_left, px(18));
+        if icon.is_empty() {
+            theme::folder(dc, &area, dpi, icon_color);
+        } else {
+            theme::label(dc, icon, &area, fonts.icon, icon_color, DT_CENTER);
+        }
+        let end = buffer.iter().position(|c| *c == 0).unwrap_or(0);
+        theme::label(
+            dc,
+            &String::from_utf16_lossy(&buffer[..end]),
+            &RECT {
+                left: text.left + px(4),
+                right: row.right - px(6),
+                ..draw.rc
+            },
+            if root { fonts.group } else { fonts.tree },
+            if selected {
+                theme::ACCENT_INK
+            } else {
+                theme::INK
+            },
+            DT_LEFT,
+        );
+        CDRF_SKIPDEFAULT
     }
 
     fn insert(&self, parent: HTREEITEM, name: &str, icon: i32, expandable: bool) -> HTREEITEM {
@@ -311,7 +421,7 @@ impl Sidebar {
                 send(self.hwnd, TVM_ENSUREVISIBLE, 0, current);
             }
             unsafe {
-                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.hwnd), None, true);
+                let _ = InvalidateRect(Some(self.hwnd), None, true);
             }
             if !children.is_empty() {
                 let _ = self.sender.send(Contents {

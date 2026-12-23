@@ -1,3 +1,4 @@
 /target/
 /.tools/
 /Pliki.exe
+/tools/.session-history.lock

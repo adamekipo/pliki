@@ -7,6 +7,7 @@ mod shell;
 mod sidebar;
 #[cfg(test)]
 mod smoke;
+mod theme;
 
 use shell::{Browser, PC};
 use sidebar::Sidebar;
@@ -21,7 +22,7 @@ use windows::{
         System::{LibraryLoader::GetModuleHandleW, Ole::*},
         UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
-    core::{Error, HSTRING, PCWSTR, Result, w},
+    core::{Error, HSTRING, PCWSTR, PWSTR, Result, w},
 };
 
 const BACK: usize = 101;
@@ -33,18 +34,31 @@ const TILES: usize = 106;
 const LESS: usize = 107;
 const MORE: usize = 108;
 const PIN: usize = 109;
+const MINIMIZE: usize = 120;
+const MAXIMIZE: usize = 121;
+const CLOSE: usize = 122;
+const COPIED_TIMER: usize = 3;
 const OPEN_RECENT: u32 = WM_APP + 5;
-const BUTTONS: [(&str, i32); 9] = [
-    ("←", 34),
-    ("→", 34),
-    ("↑  Wyżej", 84),
-    ("Kopiuj ścieżkę", 119),
-    ("Szczegóły", 89),
-    ("Miniatury", 88),
-    ("−", 32),
-    ("+", 32),
-    ("☆", 38),
+// Identifier, icon in Segoe MDL2 Assets, tooltip and accessible name.
+const BUTTONS: [(usize, &str, &str); 12] = [
+    (BACK, "\u{e72b}", "Wstecz (Alt+←)"),
+    (NEXT, "\u{e72a}", "Dalej (Alt+→)"),
+    (UP, "\u{e74a}", "Folder wyżej (Alt+↑)"),
+    (COPY, "\u{e8c8}", "Kopiuj ścieżkę"),
+    (PIN, "\u{e734}", "Dodaj do ulubionych"),
+    (DETAILS, "\u{e8fd}", "Szczegóły"),
+    (TILES, "\u{eca5}", "Miniatury"),
+    (LESS, "\u{e71f}", "Mniejsze miniatury"),
+    (MORE, "\u{e8a3}", "Większe miniatury"),
+    (MINIMIZE, "\u{e921}", "Minimalizuj"),
+    (MAXIMIZE, "\u{e922}", "Maksymalizuj"),
+    (CLOSE, "\u{e8bb}", "Zamknij"),
 ];
+const SIDE_WIDTH: i32 = 256;
+const TITLE_HEIGHT: i32 = 50;
+const CARD_TOP: i32 = 100;
+const CARD_MARGIN: i32 = 12;
+const CARD_RADIUS: i32 = 10;
 const TREE_OPEN: u32 = WM_APP + 3;
 const CLASS: PCWSTR = w!("ExplorerRust.Main");
 
@@ -60,13 +74,67 @@ fn app() -> Option<Rc<App>> {
 struct App {
     hwnd: HWND,
     edit: HWND,
-    font: HFONT,
-    tree_font: HFONT,
+    tips: HWND,
+    fonts: theme::Fonts,
+    icon: HICON,
     dpi: i32,
     sidebar: Sidebar,
     recent: recent::Recent,
     browser: Browser,
     zoom: Cell<i32>,
+    hover: Cell<usize>,
+    copied: Cell<bool>,
+}
+
+struct Areas {
+    card: RECT,
+    side: RECT,
+    title: RECT,
+    address: RECT,
+    view: RECT,
+    size: RECT,
+}
+
+fn tool(hwnd: HWND, button: HWND, text: &HSTRING) -> TTTOOLINFOW {
+    TTTOOLINFOW {
+        cbSize: size_of::<TTTOOLINFOW>() as u32,
+        uFlags: TTF_IDISHWND | TTF_SUBCLASS,
+        hwnd,
+        uId: button.0 as usize,
+        lpszText: PWSTR(text.as_ptr().cast_mut()),
+        ..Default::default()
+    }
+}
+
+// Owner-drawn buttons do not report hovering, so follow the pointer here.
+extern "system" fn button_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    unsafe {
+        if matches!(msg, WM_MOUSEMOVE | WM_MOUSELEAVE)
+            && let Some(app) = app()
+        {
+            let now = if msg == WM_MOUSEMOVE { id } else { 0 };
+            if app.hover.replace(now) != now {
+                if now != 0 {
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    let _ = TrackMouseEvent(&mut track);
+                }
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+        }
+        DefSubclassProc(hwnd, msg, wp, lp)
+    }
 }
 
 fn client(hwnd: HWND) -> RECT {
@@ -114,26 +182,7 @@ impl App {
     fn new(hwnd: HWND) -> Result<Self> {
         unsafe {
             let dpi = GetDpiForWindow(hwnd) as i32;
-            let make_font = |pixels: i32| {
-                CreateFontW(
-                    -pixels * dpi / 96,
-                    0,
-                    0,
-                    0,
-                    400,
-                    0,
-                    0,
-                    0,
-                    DEFAULT_CHARSET,
-                    OUT_DEFAULT_PRECIS,
-                    CLIP_DEFAULT_PRECIS,
-                    CLEARTYPE_QUALITY,
-                    0,
-                    w!("Segoe UI"),
-                )
-            };
-            let font = make_font(15);
-            let tree_font = make_font(13);
+            let fonts = theme::Fonts::new(dpi);
             let child = |id: usize, class: PCWSTR, title: &str, style: u32| -> Result<HWND> {
                 let ctrl = CreateWindowExW(
                     WINDOW_EX_STYLE(0),
@@ -149,27 +198,59 @@ impl App {
                     None,
                     None,
                 )?;
-                SendMessageW(ctrl, WM_SETFONT, Some(WPARAM(font.0 as usize)), None);
+                SendMessageW(ctrl, WM_SETFONT, Some(WPARAM(fonts.ui.0 as usize)), None);
                 Ok(ctrl)
             };
-            for (i, (label, _)) in BUTTONS.iter().enumerate() {
-                child(BACK + i, w!("BUTTON"), label, BS_OWNERDRAW as u32)?;
+            let tips = CreateWindowExW(
+                WS_EX_TOPMOST,
+                TOOLTIPS_CLASSW,
+                None,
+                WS_POPUP | WINDOW_STYLE(TTS_ALWAYSTIP | TTS_NOPREFIX),
+                0,
+                0,
+                0,
+                0,
+                Some(hwnd),
+                None,
+                None,
+                None,
+            )?;
+            for (id, _, name) in BUTTONS {
+                let button = child(id, w!("BUTTON"), name, BS_OWNERDRAW as u32)?;
+                let _ = SetWindowSubclass(button, Some(button_proc), id, 0);
+                let text = HSTRING::from(name);
+                let info = tool(hwnd, button, &text);
+                SendMessageW(
+                    tips,
+                    TTM_ADDTOOLW,
+                    None,
+                    Some(LPARAM(&info as *const _ as isize)),
+                );
             }
             let edit = child(110, w!("EDIT"), "", ES_AUTOHSCROLL as u32)?;
             let tree = child(
                 111,
                 WC_TREEVIEWW,
                 "",
-                TVS_HASBUTTONS | TVS_LINESATROOT | TVS_SHOWSELALWAYS | TVS_FULLROWSELECT,
+                TVS_HASBUTTONS
+                    | TVS_LINESATROOT
+                    | TVS_SHOWSELALWAYS
+                    | TVS_FULLROWSELECT
+                    | TVS_NOHSCROLL
+                    | TVS_TRACKSELECT,
             )?;
-            SendMessageW(tree, WM_SETFONT, Some(WPARAM(tree_font.0 as usize)), None);
+            SendMessageW(tree, WM_SETFONT, Some(WPARAM(fonts.tree.0 as usize)), None);
             let sidebar = Sidebar::new(tree, dpi);
             let recent = recent::Recent::new(
                 child(
                     112,
                     WC_LISTVIEWW,
                     "Ostatnie",
-                    LVS_REPORT | LVS_NOSORTHEADER | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
+                    LVS_REPORT
+                        | LVS_SHAREIMAGELISTS
+                        | LVS_NOSORTHEADER
+                        | LVS_SINGLESEL
+                        | LVS_SHOWSELALWAYS,
                 )?,
                 dpi,
             );
@@ -177,113 +258,287 @@ impl App {
             Ok(Self {
                 hwnd,
                 edit,
-                font,
-                tree_font,
+                tips,
+                fonts,
+                icon: LoadImageW(
+                    Some(GetModuleHandleW(None)?.into()),
+                    PCWSTR(1 as _),
+                    IMAGE_ICON,
+                    24 * dpi / 96,
+                    24 * dpi / 96,
+                    LR_SHARED,
+                )
+                .map(|icon| HICON(icon.0))
+                .unwrap_or_default(),
                 dpi,
                 sidebar,
                 recent,
                 browser,
                 zoom: Cell::new(0),
+                hover: Cell::new(0),
+                copied: Cell::new(false),
             })
         }
     }
     fn px(&self, n: i32) -> i32 {
         n * self.dpi / 96
     }
-    fn pane(hwnd: HWND, dpi: i32) -> RECT {
+    fn card(hwnd: HWND, dpi: i32) -> RECT {
+        let all = client(hwnd);
+        let margin = CARD_MARGIN * dpi / 96;
         RECT {
-            left: 250 * dpi / 96,
-            top: 58 * dpi / 96,
-            ..client(hwnd)
+            left: SIDE_WIDTH * dpi / 96,
+            top: CARD_TOP * dpi / 96,
+            right: all.right - margin,
+            bottom: all.bottom - margin,
         }
+    }
+    fn pane(hwnd: HWND, dpi: i32) -> RECT {
+        theme::inset(Self::card(hwnd, dpi), 8 * dpi / 96, 6 * dpi / 96)
+    }
+    fn areas(&self) -> Areas {
+        let all = client(self.hwnd);
+        let side = self.px(SIDE_WIDTH);
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top: self.px(top),
+            right,
+            bottom: self.px(bottom),
+        };
+        let size = rect(
+            all.right - self.px(CARD_MARGIN + 74),
+            54,
+            all.right - self.px(CARD_MARGIN),
+            88,
+        );
+        let view = rect(size.left - self.px(8 + 82), 54, size.left - self.px(8), 88);
+        Areas {
+            card: Self::card(self.hwnd, self.dpi),
+            side: RECT { right: side, ..all },
+            title: rect(
+                side + self.px(126),
+                2,
+                all.right - self.px(3 * 46 + 16),
+                TITLE_HEIGHT,
+            ),
+            address: rect(side, 54, view.left - self.px(12), 88),
+            view,
+            size,
+        }
+    }
+    fn button(&self, id: usize) -> HWND {
+        unsafe { GetDlgItem(Some(self.hwnd), id as i32) }.unwrap_or_default()
     }
     fn layout(&self) {
         let pane = Self::pane(self.hwnd, self.dpi);
-        unsafe {
-            let _ = MoveWindow(
-                self.sidebar.hwnd,
-                self.px(5),
-                pane.top + self.px(8),
-                pane.left - self.px(10),
-                pane.bottom - pane.top - self.px(8),
-                true,
-            );
-            let _ = self.browser.inner.SetRect(None, pane);
-            let _ = MoveWindow(
-                self.recent.hwnd,
-                pane.left,
-                pane.top,
-                pane.right - pane.left,
-                pane.bottom - pane.top,
-                true,
-            );
-            let mut x = self.px(10);
-            for (i, (_, width)) in BUTTONS.iter().enumerate() {
-                if BACK + i == COPY {
-                    let right = pane.right
-                        - self.px(10)
-                        - BUTTONS[i..]
-                            .iter()
-                            .map(|(_, width)| self.px(width + 4))
-                            .sum::<i32>();
-                    let _ = MoveWindow(
-                        self.edit,
-                        x + self.px(9),
-                        self.px(19),
-                        right - x - self.px(18),
-                        self.px(22),
-                        true,
-                    );
-                    x = right;
-                }
-                if let Ok(button) = GetDlgItem(Some(self.hwnd), (BACK + i) as i32) {
-                    let _ = MoveWindow(button, x, self.px(12), self.px(*width), self.px(34), true);
-                }
-                x += self.px(width + 4);
+        let a = self.areas();
+        let place = |hwnd: HWND, x: i32, y: i32, w: i32, h: i32| unsafe {
+            let _ = MoveWindow(hwnd, x, y, w, h, true);
+        };
+        let px = |n| self.px(n);
+        for (i, id) in [BACK, NEXT, UP].into_iter().enumerate() {
+            let x = a.card.left + px(38 * i as i32);
+            place(self.button(id), x, px(9), px(36), px(34));
+        }
+        for (i, id) in [CLOSE, MAXIMIZE, MINIMIZE].into_iter().enumerate() {
+            let x = client(self.hwnd).right - px(46) * (i as i32 + 1);
+            place(self.button(id), x, 0, px(46), px(32));
+        }
+        for (group, ids, width) in [
+            (a.view, [DETAILS, TILES], 38),
+            (a.size, [LESS, MORE], 34),
+            (
+                RECT {
+                    left: a.address.right - px(74),
+                    ..a.address
+                },
+                [COPY, PIN],
+                34,
+            ),
+        ] {
+            for (i, id) in ids.into_iter().enumerate() {
+                let x = group.left + px(3 + width * i as i32);
+                place(self.button(id), x, group.top + px(3), px(width), px(28));
             }
-            let _ = InvalidateRect(Some(self.hwnd), None, true);
+        }
+        place(
+            self.edit,
+            a.address.left + px(12),
+            a.address.top + px(7),
+            a.address.right - a.address.left - px(92),
+            px(20),
+        );
+        place(
+            self.sidebar.hwnd,
+            0,
+            px(TITLE_HEIGHT + 4),
+            a.side.right - px(4),
+            a.card.bottom - px(TITLE_HEIGHT + 4),
+        );
+        unsafe {
+            let _ = self.browser.inner.SetRect(None, pane);
+        }
+        place(
+            self.recent.hwnd,
+            pane.left,
+            pane.top,
+            pane.right - pane.left,
+            pane.bottom - pane.top,
+        );
+        self.recent.fit(self.dpi);
+        unsafe {
+            let _ = InvalidateRect(Some(self.button(MAXIMIZE)), None, false);
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+    fn paint(&self) {
+        unsafe {
+            let mut ps = PAINTSTRUCT::default();
+            let screen = BeginPaint(self.hwnd, &mut ps);
+            let all = client(self.hwnd);
+            let dc = CreateCompatibleDC(Some(screen));
+            let bitmap = CreateCompatibleBitmap(screen, all.right.max(1), all.bottom.max(1));
+            let old = SelectObject(dc, bitmap.into());
+            let a = self.areas();
+            theme::fill(dc, &all, theme::FROST);
+            // The list is a square child window, so it sits inside a rounded card.
+            theme::round(dc, &a.card, self.px(CARD_RADIUS), theme::PAPER);
+            let icon = self.px(24);
+            let _ = DrawIconEx(
+                dc,
+                self.px(16),
+                self.px(14),
+                self.icon,
+                icon,
+                icon,
+                0,
+                None,
+                DI_NORMAL,
+            );
+            let name = RECT {
+                left: self.px(50),
+                top: self.px(4),
+                right: a.side.right,
+                bottom: self.px(TITLE_HEIGHT - 2),
+            };
+            let (strong, text) = (self.fonts.strong, theme::INK);
+            theme::label(dc, "Pliki", &name, strong, text, DT_LEFT);
+            theme::label(
+                dc,
+                &self.place(),
+                &a.title,
+                self.fonts.title,
+                theme::INK,
+                DT_LEFT,
+            );
+            let radius = self.px(8);
+            if GetFocus() == self.edit {
+                theme::round(dc, &a.address, radius, theme::ACCENT);
+                let inner = theme::inset(a.address, self.px(2), self.px(2));
+                theme::round(dc, &inner, radius - self.px(2), theme::PAPER);
+            } else {
+                theme::round(dc, &a.address, radius, theme::PAPER);
+            }
+            theme::round(dc, &a.view, radius, theme::PAPER);
+            theme::round(dc, &a.size, radius, theme::PAPER);
+            let _ = BitBlt(screen, 0, 0, all.right, all.bottom, Some(dc), 0, 0, SRCCOPY);
+            SelectObject(dc, old);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(dc);
+            let _ = EndPaint(self.hwnd, &ps);
+        }
+    }
+    fn place(&self) -> String {
+        if self.recent.active.get() {
+            return sidebar::RECENT.into();
+        }
+        let path = &self.browser.nav.borrow().path;
+        match path.strip_suffix(r":\") {
+            Some(letter) => format!("Dysk {letter}:"),
+            None => places::label(path).into(),
         }
     }
     fn draw(&self, item: &DRAWITEMSTRUCT) {
         let id = item.CtlID as usize;
-        let Some((label, _)) = BUTTONS.get(id.wrapping_sub(BACK)) else {
+        let Some((_, icon, _)) = BUTTONS.iter().find(|(other, ..)| *other == id) else {
             return;
         };
+        let state = item.itemState.0;
+        let caption = id >= MINIMIZE;
         let pinned = id == PIN
             && !self.recent.active.get()
             && self.sidebar.pinned(&self.browser.nav.borrow().path);
-        let label = if pinned { "★" } else { *label };
-        let active = pinned || matches!((id, self.zoom.get()), (DETAILS, 0) | (TILES, 1..));
-        let pressed = item.itemState.0 & ODS_SELECTED.0 != 0;
-        let (bg, fg) = if item.itemState.0 & ODS_DISABLED.0 != 0 {
-            (0xf9f5f1, 0x94897e)
-        } else if pressed {
-            (0x805424, 0xffffff)
-        } else if active {
-            (0xac631b, 0xffffff)
-        } else if item.itemState.0 & ODS_HOTLIGHT.0 != 0 {
-            (0xf6e6d5, 0x522d0a)
-        } else {
-            (0xf9f5f1, 0x50371f)
+        let icon = match id {
+            PIN if pinned => "\u{e735}",
+            COPY if self.copied.get() => "\u{e73e}",
+            MAXIMIZE if unsafe { IsZoomed(self.hwnd) }.as_bool() => "\u{e923}",
+            _ => icon,
         };
+        let base = if caption || id <= UP {
+            theme::FROST
+        } else {
+            theme::PAPER
+        };
+        let disabled = state & ODS_DISABLED.0 != 0;
+        let active = !disabled && matches!((id, self.zoom.get()), (DETAILS, 0) | (TILES, 1..));
+        let hover = self.hover.get() == id;
+        let pressed = state & ODS_SELECTED.0 != 0;
+        let (bg, fg) = if disabled {
+            (base, theme::DISABLED)
+        } else if active {
+            (theme::ACCENT, theme::PAPER)
+        } else if id == CLOSE && (hover || pressed) {
+            (theme::CLOSE, theme::PAPER)
+        } else {
+            let fg = if pinned || id == COPY && self.copied.get() {
+                theme::ACCENT
+            } else {
+                theme::INK
+            };
+            let bg = if pressed {
+                theme::PRESSED
+            } else if hover {
+                theme::HOVER
+            } else {
+                base
+            };
+            (bg, fg)
+        };
+        // Draw off-screen: background and shape in two steps would flicker.
         unsafe {
-            let dc = item.hDC;
-            let old = SelectObject(dc, self.font.into());
-            SetDCBrushColor(dc, COLORREF(bg));
-            FillRect(dc, &item.rcItem, HBRUSH(GetStockObject(DC_BRUSH).0));
-            SetTextColor(dc, COLORREF(fg));
-            SetBkMode(dc, TRANSPARENT);
-            let mut rect = item.rcItem;
-            DrawTextW(
-                dc,
-                &mut label.encode_utf16().collect::<Vec<_>>(),
-                &mut rect,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-            );
-            if item.itemState.0 & ODS_FOCUS.0 != 0 {
-                let _ = DrawFocusRect(dc, &rect);
+            let area = item.rcItem;
+            let dc = CreateCompatibleDC(Some(item.hDC));
+            let bitmap = CreateCompatibleBitmap(item.hDC, area.right.max(1), area.bottom.max(1));
+            let old = SelectObject(dc, bitmap.into());
+            theme::fill(dc, &area, if caption { bg } else { base });
+            let mut inner = area;
+            if state & ODS_FOCUS.0 != 0 && state & ODS_NOFOCUSRECT.0 == 0 {
+                theme::round(dc, &area, self.px(6), theme::ACCENT);
+                inner = theme::inset(area, self.px(2), self.px(2));
             }
+            if !caption {
+                theme::round(dc, &inner, self.px(6), bg);
+            }
+            let font = if caption {
+                self.fonts.small_icon
+            } else {
+                self.fonts.icon
+            };
+            theme::label(dc, icon, &area, font, fg, DT_CENTER);
+            let _ = BitBlt(
+                item.hDC,
+                0,
+                0,
+                area.right,
+                area.bottom,
+                Some(dc),
+                0,
+                0,
+                SRCCOPY,
+            );
             SelectObject(dc, old);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(dc);
         }
     }
     fn address(&self) {
@@ -301,15 +556,30 @@ impl App {
                     let _ = EnableWindow(button, enabled);
                     if id == PIN {
                         let label = if self.sidebar.pinned(&path) {
-                            "★ Usuń z ulubionych"
+                            "Usuń z ulubionych"
                         } else {
-                            "☆ Dodaj do ulubionych"
+                            "Dodaj do ulubionych"
                         };
-                        let _ = SetWindowTextW(button, &HSTRING::from(label));
+                        let label = HSTRING::from(label);
+                        let _ = SetWindowTextW(button, &label);
+                        let info = tool(self.hwnd, button, &label);
+                        SendMessageW(
+                            self.tips,
+                            TTM_UPDATETIPTEXTW,
+                            None,
+                            Some(LPARAM(&info as *const _ as isize)),
+                        );
                     }
                     let _ = InvalidateRect(Some(button), None, false);
                 }
             }
+        }
+        unsafe {
+            let _ = SetWindowTextW(
+                self.hwnd,
+                &HSTRING::from(format!("{} – Pliki", self.place())),
+            );
+            let _ = InvalidateRect(Some(self.hwnd), Some(&self.areas().title), false);
         }
         self.sidebar.mark(&path);
     }
@@ -340,10 +610,29 @@ impl App {
         self.focus_list();
         if let Ok(view) = self.browser.view() {
             menu::attach(&view);
+            shell::style(&view);
             let _ = self.browser.nav.borrow().restore(&view);
         }
     }
     fn action(&self, id: usize) -> Result<()> {
+        let command = match id {
+            MINIMIZE => SC_MINIMIZE,
+            CLOSE => SC_CLOSE,
+            MAXIMIZE if unsafe { IsZoomed(self.hwnd) }.as_bool() => SC_RESTORE,
+            MAXIMIZE => SC_MAXIMIZE,
+            _ => 0,
+        };
+        if command != 0 {
+            self.focus_list();
+            return unsafe {
+                PostMessageW(
+                    Some(self.hwnd),
+                    WM_SYSCOMMAND,
+                    WPARAM(command as usize),
+                    LPARAM(0),
+                )
+            };
+        }
         if self.recent.active.get() {
             if matches!(id, BACK | UP) {
                 self.recent.hide();
@@ -388,6 +677,9 @@ impl App {
                 select_all(self.edit);
                 unsafe {
                     SendMessageW(self.edit, WM_COPY, None, None);
+                    self.copied.set(true);
+                    SetTimer(Some(self.hwnd), COPIED_TIMER, 1500, None);
+                    let _ = InvalidateRect(Some(self.button(COPY)), None, false);
                 }
             }
             DETAILS | TILES | LESS | MORE => {
@@ -570,13 +862,8 @@ impl App {
     }
 }
 
-impl Drop for App {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DeleteObject(self.font.into());
-            let _ = DeleteObject(self.tree_font.into());
-        }
-    }
+fn frame() -> i32 {
+    unsafe { GetSystemMetrics(SM_CYSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER) }
 }
 
 extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -590,6 +877,38 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 };
                 return LRESULT(0);
             }
+            // The toolbar replaces the caption. Side and bottom borders stay with
+            // the system, which keeps resizing, snapping and the window shadow.
+            WM_NCCALCSIZE if wp.0 != 0 => {
+                let rect = &mut (*(lp.0 as *mut NCCALCSIZE_PARAMS)).rgrc[0];
+                let top = rect.top;
+                DefWindowProcW(hwnd, msg, wp, lp);
+                rect.top = top;
+                if IsZoomed(hwnd).as_bool() {
+                    rect.top += frame();
+                }
+                return LRESULT(0);
+            }
+            WM_NCHITTEST => {
+                let hit = DefWindowProcW(hwnd, msg, wp, lp);
+                if hit.0 != HTCLIENT as isize {
+                    return hit;
+                }
+                let mut point = POINT {
+                    x: lp.0 as i16 as i32,
+                    y: (lp.0 >> 16) as i16 as i32,
+                };
+                let _ = ScreenToClient(hwnd, &mut point);
+                let dpi = GetDpiForWindow(hwnd) as i32;
+                return LRESULT(if point.y < 6 && !IsZoomed(hwnd).as_bool() {
+                    HTTOP
+                } else if point.y < TITLE_HEIGHT * dpi / 96 {
+                    HTCAPTION
+                } else {
+                    HTCLIENT
+                } as isize);
+            }
+            WM_ERASEBKGND => return LRESULT(1),
             WM_CLOSE => {
                 let old = APP.with_borrow_mut(Option::take);
                 drop(old);
@@ -621,17 +940,47 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         let _ = app.browser.show_duration();
                     }
                 }
-                WM_DRAWITEM if (BACK..=PIN).contains(&wp.0) => {
+                WM_TIMER if wp.0 == COPIED_TIMER => {
+                    let _ = KillTimer(Some(hwnd), COPIED_TIMER);
+                    app.copied.set(false);
+                    let _ = InvalidateRect(Some(app.button(COPY)), None, false);
+                }
+                WM_PAINT => app.paint(),
+                WM_CTLCOLOREDIT => {
+                    let dc = HDC(wp.0 as *mut _);
+                    SetTextColor(dc, theme::INK);
+                    SetBkColor(dc, theme::PAPER);
+                    SetDCBrushColor(dc, theme::PAPER);
+                    return LRESULT(GetStockObject(DC_BRUSH).0 as isize);
+                }
+                WM_LBUTTONDOWN => {
+                    let point = POINT {
+                        x: lp.0 as i16 as i32,
+                        y: (lp.0 >> 16) as i16 as i32,
+                    };
+                    if PtInRect(&app.areas().address, point).as_bool() {
+                        focus(app.edit);
+                        select_all(app.edit);
+                    }
+                }
+                WM_COMMAND if matches!((wp.0 >> 16) as u32, EN_SETFOCUS | EN_KILLFOCUS) => {
+                    let _ = InvalidateRect(Some(hwnd), Some(&app.areas().address), false);
+                }
+                WM_DRAWITEM if (BACK..=CLOSE).contains(&wp.0) => {
                     app.draw(&*(lp.0 as *const DRAWITEMSTRUCT));
                     return LRESULT(1);
                 }
-                WM_COMMAND if wp.0 >> 16 == 0 && (BACK..=PIN).contains(&wp.0) => {
+                WM_COMMAND if wp.0 >> 16 == 0 && (BACK..=CLOSE).contains(&wp.0) => {
                     if let Err(e) = app.action(wp.0) {
                         display_error(hwnd, e);
                     }
                 }
                 WM_NOTIFY => {
                     let header = &*(lp.0 as *const NMHDR);
+                    if header.hwndFrom == app.sidebar.hwnd && header.code == NM_CUSTOMDRAW {
+                        let event = &*(lp.0 as *const NMTVCUSTOMDRAW);
+                        return LRESULT(app.sidebar.draw(event, &app.fonts, app.dpi) as isize);
+                    }
                     if header.hwndFrom == app.sidebar.hwnd && header.code == TVN_ITEMEXPANDINGW {
                         let event = &*(lp.0 as *const NMTREEVIEWW);
                         if event.action == TVE_EXPAND {
@@ -678,12 +1027,13 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 fn create(start: &str) -> Result<HWND> {
     unsafe {
         InitCommonControls();
+        theme::start();
         let instance = GetModuleHandleW(None)?.into();
         let wc = WNDCLASSW {
             lpfnWndProc: Some(window_proc),
             hInstance: instance,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            hbrBackground: GetSysColorBrush(COLOR_WINDOW),
+            hIcon: LoadIconW(Some(instance), PCWSTR(1 as _)).unwrap_or_default(),
             lpszClassName: CLASS,
             ..Default::default()
         };
@@ -694,7 +1044,7 @@ fn create(start: &str) -> Result<HWND> {
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
-            w!("Pliki  •  Explorer Rust"),
+            w!("Pliki"),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -707,6 +1057,16 @@ fn create(start: &str) -> Result<HWND> {
         )?;
         let app = Rc::new(App::new(hwnd)?);
         APP.with_borrow_mut(|slot| *slot = Some(app.clone()));
+        // Apply WM_NCCALCSIZE before the first frame.
+        SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )?;
         app.layout();
         let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
         if let Err(e) = app.browser.open(start) {
