@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-23 23:59 +0100 — Claude (Opus 5.6)
+<!-- session-id: 78e88fb9-64b3-4176-88db-ac502be126ff -->
+- Cel: Zoptymalizować wszystko i uniezależnić rysowanie od Windows, potem przygotować publikację na GitHub i LinkedIn
+- Rezultat: Wydanie 0.10.0: własne ikony, drzewo, nagłówek kolumn, ramka i zmiana nazwy; start w folderze z 5000 plików 287 ms zamiast 1621; okna bez animacji Windows
+- Zmiany: src/icons.rs, src/sidebar/tree.rs, src/list/frame.rs, header.rs, editor.rs, paint.rs, src/work.rs, src/main.rs, src/theme.rs; dokumenty i numer wersji
+- Weryfikacja: check.ps1 (19 testów), 14 testów okien, oba instalatory czyste w Defenderze, seria porównań z Eksploratorem na E:\Temp\Test
+- Otwarte / następny krok: Film, nowy opis na GitHubie i historia na LinkedIn czekają na akceptację użytkownika
+
 ## 2026-12-23 21:22 +0100 — Claude
 <!-- session-id: 996d49e5-a981-48d0-872a-e5e3ae971b16 -->
 - Cel: Podpis autora w licencji

@@ -11,7 +11,8 @@ Ostatnia aktualizacja: 2026-12-23
 ## Ostatni rezultat
 
 - Wersja 0.10.0 usuwa rysowanie przez Windows (polecenie użytkownika z 2026-12-23): ikony typów, drzewo, nagłówek kolumn, ramka zaznaczania i pole zmiany nazwy są własne. Programy zachowują obrazek ze swojego pliku. Windows rysuje jeszcze paski przewijania, tekst w polach adresu, filtra i skoku, menu prawego przycisku i dymki.
-- Pomiary 0.10.0 na komputerze użytkownika (`E:\Temp\Test`): 5000 plików na ekranie po 22–30 ms, 9000 folderów po 25–66 ms, start w folderze z 5000 plików mierzony z zewnątrz: pliki na ekranie po 180 ms (0.9.0: 460, Eksplorator: 1047), całe okno po 280 ms (0.9.0: 1570, Eksplorator: 1390), zamknięcie okna 50 ms (0.9.0: 403), F2 gotowe po 2,6 ms, nowa nazwa na dysku i liście po 6 ms.
+- Pomiary 0.10.0 wobec Eksploratora na `E:\Temp\Test` (mediany 3–5 prób, Eksplorator → Pliki): skopiowanie 5000 dokumentów (205 MB) 34,1 → 1,96 s, przeniesienie 51,5 → 3,4 s, otwarcie 5000 plików 399 → 52 ms, 9000 folderów 317 → 53 ms, ekran zdjęć 12 Mpix 2284 → 467 ms, nowe okno w folderze z 5000 plików 1403 → 287 ms (0.9.0: 1621). Starsze 58 s dla kopiowania pochodzi z wirtualnego dysku P: i nie nadaje się do publikacji.
+- Kopiowanie jest przy granicy możliwości: 6, 8 i 12 wątków oraz własny odczyt z zapisem nie są szybsze od obecnych 4 wątków z CopyFileExW.
 - Kolejność startu jest celowa: lista, reszta okna, potem fokus i rejestracja przeciągania (`STARTED` w `src/main.rs`), bo te dwa kroki zajmują Windows ok. 50 ms. `theme::at_once` wyłącza animację pojawiania się okna, która trwała ok. 250 ms.
 - Wersja 0.9.0 dodała funkcje w osobnych commitach, żeby dało się je wycofać przez `git revert`: karty, podgląd (dwa commity, najpierw cofa się nowszy), skok do folderu, rozmiary folderów, filtr, Claude Code, kopiowanie wielu ścieżek i ukrywanie z Ostatnich. Próba wycofania: bez konfliktu poza filtrem i ukrywaniem, gdzie zostają 1–2 drobne miejsca do ręcznego poprawienia.
 - Podgląd pod spacją obejmuje tylko obrazy, film, dźwięk, PDF, Markdown i pliki tekstowe (decyzja użytkownika). PDF rysuje silnik Windows: 400 stron w 0,34 s, potem 0,11 s, następna strona 5 ms. Własny silnik PDF uznano za zbędny.
@@ -34,10 +35,10 @@ Ostatnia aktualizacja: 2026-12-23
 
 ## Otwarte sprawy i następny krok
 
-- Następny krok: porównanie z Eksploratorem na `E:\Temp`, film, nowy opis na GitHubie i historia na LinkedIn (po angielsku, z polskim tłumaczeniem). Na LinkedIn nic nie publikować bez wyraźnej zgody użytkownika.
+- Następny krok: film, nowy opis na GitHubie i historia na LinkedIn (po angielsku, z polskim tłumaczeniem). Na LinkedIn nic nie publikować bez wyraźnej zgody użytkownika.
 - Własne drzewo nie jest widoczne dla czytników ekranu, wcześniej zapewniała to kontrolka Windows.
 - Zmianę z innego programu lista pokazuje po ok. 0,6 s, bo tyle zbiera ją powłoka Windows.
-- Na koncie użytkownika działa instalacja: 0.6.0 zainstalował sam i potwierdził Win+E, 0.7.0, 0.8.0 i 0.9.0 wgrał agent przez `tools\update.ps1` (2026-12-23). Nie sprawdzono jeszcze otwierania folderów z innych programów ani pełnego odinstalowania z prawdziwego konta.
+- Na koncie użytkownika działa instalacja: 0.6.0 zainstalował sam i potwierdził Win+E, 0.7.0, 0.8.0, 0.9.0 i 0.10.0 wgrał agent przez `tools\update.ps1` (2026-12-23). Nie sprawdzono jeszcze otwierania folderów z innych programów ani pełnego odinstalowania z prawdziwego konta.
 - Kosz zostaje bez zmian, użytkownik z niego nie korzysta (decyzja z 2026-12-23). Usuwanie do Kosza 1000 plików luzem trwa ok. 7 s.
 - Plik nie ma podpisu cyfrowego. Skan Defenderem jest czysty, ale braku blokady w przyszłości nie da się zagwarantować bez certyfikatu do podpisywania kodu. Nie dodawać wyjątków w Defenderze.
 - Windows Explorer zostaje dla ikony Explorera na pasku zadań, Kosza, Panelu sterowania, okien „Otwórz/Zapisz” i programów, które uruchamiają `explorer.exe` wprost.
