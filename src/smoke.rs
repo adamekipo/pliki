@@ -572,7 +572,15 @@ fn operations_inside() -> Result<()> {
     let hwnd = create(&from_text)?;
     let a = app().unwrap();
     pump_until("from", || a.list.path() == from_text && count(&a) == 4);
-    let press = |key, ctrl, shift| assert!(menu::shortcut(&a, key, ctrl, shift, false));
+    let press = |key, ctrl, shift| {
+        // Files show up a moment before the operation ends.
+        let t = Instant::now();
+        pump_until("previous job", || !a.jobs.busy());
+        if t.elapsed() > Duration::from_millis(5) {
+            println!("   czekanie na koniec operacji {:?}", t.elapsed());
+        }
+        assert!(menu::shortcut(&a, key, ctrl, shift, false));
+    };
     let names = || a.list.names();
 
     a.list.pick(&["b.txt"]);
@@ -643,8 +651,14 @@ fn operations_inside() -> Result<()> {
     );
     println!("OK: Ctrl+C i Ctrl+V");
 
-    menu::remove(hwnd, &[to.join("a.txt").display().to_string()], true, false)?;
-    a.list.refresh();
+    press(VK_Z, true, false);
+    pump_until("copy undone", || count(&a) == 0);
+    assert_eq!(fs::read_dir(&from).unwrap().count(), 4);
+    press(VK_V, true, false);
+    pump_until("pasted again", || count(&a) == 4);
+    println!("OK: Ctrl+Z cofa kopiowanie");
+
+    menu::remove(&a, &[to.join("a.txt").display().to_string()], true, false)?;
     pump_until("erased", || {
         count(&a) == 3 && !names().contains(&"a.txt".into())
     });
@@ -661,6 +675,13 @@ fn operations_inside() -> Result<()> {
     press(VK_V, true, false);
     pump_until("moved", || count(&a) == 4 && !from.join("a.txt").exists());
     println!("OK: Ctrl+X i Ctrl+V");
+    press(VK_Z, true, false);
+    pump_until("move undone", || {
+        count(&a) == 3 && from.join("a.txt").exists()
+    });
+    fs::rename(from.join("a.txt"), to.join("a.txt")).unwrap();
+    a.list.refresh();
+    println!("OK: Ctrl+Z cofa przenoszenie");
 
     press(VK_N, true, true);
     pump_until("new folder", || {
@@ -687,19 +708,188 @@ fn operations_inside() -> Result<()> {
         });
     }
     println!("OK: upuszczenie na folder");
+    undo_cases(&a, &base)?;
 
     a.list.open(&from_text);
     pump_until("before leaving", || a.list.path() == from_text);
 
     // The folder on screen disappears together with its content.
-    menu::remove(hwnd, std::slice::from_ref(&from_text), true, false)?;
+    menu::remove(&a, std::slice::from_ref(&from_text), true, false)?;
     a.list.refresh();
     pump_until("nearest folder", || {
         a.list.path() == base.display().to_string()
     });
     println!("OK: wyjście z usuniętego folderu");
+
+    // Closing the window must not cut copying short.
+    let big = base.join("Duży");
+    fs::create_dir(&big).unwrap();
+    for i in 0..1000 {
+        fs::write(big.join(format!("{i}.txt")), "x").unwrap();
+    }
+    let paths = vec![big.display().to_string()];
+    a.jobs.start(
+        hwnd,
+        jobs::Job::Copy {
+            paths,
+            dir: to_text,
+        },
+        0,
+    );
     std::mem::drop(a);
-    finish(hwnd);
+    let start = Instant::now();
+    unsafe {
+        SendMessageW(hwnd, WM_CLOSE, None, None);
+        assert!(IsWindow(Some(hwnd)).as_bool() && !IsWindowVisible(hwnd).as_bool());
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            assert!(start.elapsed() < Duration::from_secs(15));
+            dispatch(&msg);
+        }
+        assert!(!IsWindow(Some(hwnd)).as_bool());
+        OleUninitialize();
+    }
+    assert_eq!(fs::read_dir(to.join("Duży")).unwrap().count(), 1000);
+    println!(
+        "OK: zamknięcie okna czeka na koniec kopiowania {:?}",
+        start.elapsed()
+    );
+    Ok(())
+}
+
+// Cases that could lose somebody's files.
+fn undo_cases(a: &App, base: &std::path::Path) -> Result<()> {
+    use crate::jobs::{Job, Step};
+    use std::fs;
+    let (hwnd, text) = (a.hwnd, |p: &std::path::Path| {
+        p.display().to_string().replace('/', r"\")
+    });
+    let read = |p: &std::path::Path| fs::read_to_string(p).unwrap_or_default();
+    let run = |job| {
+        a.jobs.start(hwnd, job, 0);
+        pump_until("job", || !a.jobs.busy());
+    };
+    // Nothing here may open a message box, so look at the record directly.
+    let undo = || {
+        let record = a.jobs.last().unwrap();
+        let done = jobs::perform(hwnd, Job::Undo(record), 0);
+        println!("   cofnięte: {:?}", done.result);
+        (done.result.err().map(|e| e.message()), done.record)
+    };
+    let (src, dst) = (base.join("Źródło"), base.join("Cel"));
+    fs::create_dir_all(src.join("Album/w środku")).unwrap();
+    fs::write(src.join("Album/nowy.txt"), "nowy").unwrap();
+    fs::write(src.join("Album/wspólny.txt"), "ze źródła").unwrap();
+    fs::write(src.join("Album/w środku/x.txt"), "x").unwrap();
+    fs::create_dir_all(dst.join("Album")).unwrap();
+    fs::write(dst.join("Album/stary.txt"), "stary").unwrap();
+    fs::write(dst.join("Album/wspólny.txt"), "z celu").unwrap();
+
+    let copy = || Job::Copy {
+        paths: vec![text(&src.join("Album"))],
+        dir: text(&dst),
+    };
+    run(copy());
+    assert_eq!(read(&dst.join("Album/w środku/x.txt")), "x");
+    assert_eq!(read(&dst.join("Album/wspólny.txt")), "ze źródła");
+    let (message, rest) = undo();
+    assert!(message.unwrap().contains("zastąpionych") && rest.is_none());
+    assert_eq!(read(&dst.join("Album/stary.txt")), "stary");
+    assert!(dst.join("Album/wspólny.txt").exists());
+    assert!(!dst.join("Album/nowy.txt").exists() && !dst.join("Album/w środku").exists());
+    println!("OK: cofnięcie kopii do istniejącego folderu zostawia stare pliki");
+
+    run(Job::Move {
+        paths: vec![text(&src.join("Album"))],
+        dir: text(&dst),
+    });
+    assert!(!src.join("Album").exists());
+    undo();
+    assert_eq!(read(&src.join("Album/nowy.txt")), "nowy");
+    assert_eq!(read(&src.join("Album/w środku/x.txt")), "x");
+    assert_eq!(read(&dst.join("Album/stary.txt")), "stary");
+    println!("OK: cofnięcie przeniesienia do istniejącego folderu");
+
+    // Next to the original, a copy gets its own name and only it goes away.
+    let one = src.join("Album/nowy.txt");
+    run(Job::Copy {
+        paths: vec![text(&one)],
+        dir: text(&src.join("Album")),
+    });
+    assert_eq!(fs::read_dir(src.join("Album")).unwrap().count(), 4);
+    assert_eq!(undo().0, None);
+    assert_eq!(fs::read_dir(src.join("Album")).unwrap().count(), 3);
+    assert_eq!(read(&one), "nowy");
+    println!("OK: kopia obok oryginału i jej cofnięcie");
+
+    // Deleted folder and file return, together with a missing parent.
+    let delete = |path: &std::path::Path| Job::Delete {
+        paths: vec![text(path)],
+        permanent: false,
+    };
+    run(delete(&src.join("Album/w środku")));
+    run(delete(&one));
+    run(delete(&src));
+    assert!(!src.exists());
+    let record = a.jobs.last().unwrap();
+    let Step::Recycled { bin, .. } = &record.steps[0] else {
+        panic!("brak wpisu o Koszu");
+    };
+    let bin = std::path::PathBuf::from(bin);
+    let twin = bin.with_file_name(places::label(&text(&bin)).replacen("$R", "$I", 1));
+    assert!(bin.exists() && twin.exists());
+    a.jobs.remember(record);
+    assert_eq!(undo().0, None);
+    assert!(!bin.exists() && !twin.exists());
+    assert_eq!(undo().0, None);
+    assert_eq!(undo().0, None);
+    assert_eq!(read(&one), "nowy");
+    assert_eq!(read(&src.join("Album/w środku/x.txt")), "x");
+    println!("OK: cofnięcie trzech usunięć po kolei");
+
+    // A newer file under the old name must survive, and the undo can be retried.
+    run(delete(&one));
+    fs::write(&one, "nowszy").unwrap();
+    let (message, rest) = undo();
+    assert!(message.unwrap().contains("już tam jest"));
+    assert_eq!(read(&one), "nowszy");
+    fs::remove_file(&one).unwrap();
+    a.jobs.remember(rest.unwrap());
+    assert_eq!(undo().0, None);
+    assert_eq!(read(&one), "nowy");
+    println!("OK: cofnięcie usunięcia nie nadpisuje nowszego pliku");
+
+    run(Job::Delete {
+        paths: vec![text(&one)],
+        permanent: true,
+    });
+    assert!(undo().0.unwrap().contains("na stałe"));
+
+    // Another drive, where moving means copying and deleting.
+    let far = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").unwrap())
+        .join(format!("pliki-test-{}", std::process::id()));
+    fs::create_dir(&far).unwrap();
+    run(Job::Move {
+        paths: vec![text(&src.join("Album"))],
+        dir: text(&far),
+    });
+    let there = read(&far.join("Album/w środku/x.txt")) == "x" && !src.join("Album").exists();
+    let message = undo().0;
+    let back = read(&src.join("Album/w środku/x.txt")) == "x";
+    let clean = fs::read_dir(&far).unwrap().count() == 0;
+    let _ = fs::remove_dir(&far);
+    assert!(there && back && clean, "{there} {back} {clean} {message:?}");
+    println!("OK: przeniesienie na inny dysk i cofnięcie");
+
+    // A drop from our own list and from a program that waits for the end.
+    let x = src.join("Album/w środku/x.txt");
+    let data = shell::data(&[text(&x)])?;
+    assert!(crate::drop::take(&data, &text(&dst), DROPEFFECT_MOVE));
+    pump_until("dropped", || !a.jobs.busy());
+    assert!(dst.join("x.txt").exists() && !x.exists());
+    assert_eq!(undo().0, None);
+    assert_eq!(read(&x), "x");
+    println!("OK: cofnięcie przeciągnięcia");
     Ok(())
 }
 

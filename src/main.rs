@@ -2,6 +2,7 @@
 
 mod disk;
 mod drop;
+mod jobs;
 mod list;
 mod menu;
 mod places;
@@ -23,7 +24,9 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
-        System::{LibraryLoader::GetModuleHandleW, Ole::*},
+        System::{
+            DataExchange::GetClipboardSequenceNumber, LibraryLoader::GetModuleHandleW, Ole::*,
+        },
         UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
     core::{Error, HSTRING, PCWSTR, PWSTR, Result, w},
@@ -86,6 +89,9 @@ struct App {
     sidebar: Sidebar,
     list: List,
     recorder: places::Recorder,
+    jobs: jobs::Jobs,
+    transfers: RefCell<Vec<drop::Transfer>>,
+    closing: Cell<bool>,
     hover: Cell<usize>,
     copied: Cell<bool>,
 }
@@ -279,6 +285,9 @@ impl App {
                 sidebar,
                 list,
                 recorder: places::Recorder::new(),
+                jobs: jobs::Jobs::default(),
+                transfers: RefCell::default(),
+                closing: Cell::new(false),
                 hover: Cell::new(0),
                 copied: Cell::new(false),
             })
@@ -594,6 +603,45 @@ impl App {
         self.address();
         self.focus_list();
     }
+    fn finished(&self, done: jobs::Done) {
+        if let Some(record) = done.record {
+            self.jobs.remember(record);
+        }
+        let transfer = {
+            let mut all = self.transfers.borrow_mut();
+            let found = all.iter().position(|t| t.ticket == done.ticket);
+            found.map(|i| all.remove(i))
+        };
+        if let Some(transfer) = transfer {
+            transfer.end(&done.result);
+        }
+        unsafe {
+            // Cut files were moved, so they cannot be pasted again.
+            if done.ticket != 0
+                && done.result.is_ok()
+                && done.ticket == GetClipboardSequenceNumber() as usize
+            {
+                let _ = OleSetClipboard(None);
+                self.list.mark_cut(Vec::new());
+            }
+        }
+        let shown = done.show.filter(|path| {
+            let parent = std::path::Path::new(path).parent();
+            parent == Some(std::path::Path::new(&self.list.path()))
+        });
+        match shown {
+            Some(path) => self.list.want(places::label(&path), false),
+            None => self.list.refresh(),
+        }
+        if let Err(e) = done.result {
+            menu::report(self.hwnd, e);
+        }
+        if self.closing.get() && !self.jobs.busy() {
+            unsafe {
+                let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
     fn action(&self, id: usize) -> Result<()> {
         let command = match id {
             MINIMIZE => SC_MINIMIZE,
@@ -877,6 +925,14 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             WM_ERASEBKGND => return LRESULT(1),
             WM_CLOSE => {
+                // Finish copying first. Its progress window stays visible.
+                if let Some(app) = app()
+                    && app.jobs.busy()
+                {
+                    app.closing.set(true);
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                    return LRESULT(0);
+                }
                 let old = APP.with_borrow_mut(Option::take);
                 drop(old);
                 let _ = DestroyWindow(hwnd);
@@ -917,13 +973,22 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 list::FOUND => app.list.found(),
                 list::CHANGED => app.list.notified(wp, lp),
+                jobs::DONE => {
+                    let done = *Box::from_raw(lp.0 as *mut jobs::Done);
+                    app.jobs.finished();
+                    app.finished(done);
+                }
                 list::RENAMED => {
                     let (path, name) = *Box::from_raw(lp.0 as *mut (String, String));
                     match menu::rename(hwnd, &path, &name) {
                         Ok(()) => {
                             let new = std::path::Path::new(&path).with_file_name(&name);
                             let new = new.to_string_lossy().into_owned();
-                            *app.list.renamed.borrow_mut() = Some((path, new));
+                            app.jobs.remember(jobs::Record {
+                                label: "zmianę nazwy",
+                                steps: vec![jobs::Step::Moved { old: path, new }],
+                                lost: None,
+                            });
                             app.list.want(&name, false);
                         }
                         Err(e) => menu::report(hwnd, e),

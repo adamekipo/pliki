@@ -223,8 +223,6 @@ pub struct List {
     watching: Cell<u32>,
     waiting: Cell<bool>,
     pub rejected: Cell<bool>,
-    // The last rename as full paths before and after it.
-    pub renamed: RefCell<Option<(String, String)>>,
     pub dragged: RefCell<Vec<String>>,
 }
 
@@ -320,7 +318,6 @@ impl List {
             watching: Cell::new(0),
             waiting: Cell::new(false),
             rejected: Cell::new(false),
-            renamed: RefCell::default(),
             dragged: RefCell::default(),
         };
         // An empty image list reserves the row height and the icon space.

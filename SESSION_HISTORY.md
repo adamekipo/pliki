@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-23 18:03 +0100 — Claude
+<!-- session-id: d15cb466-644c-44fb-853b-b18c280de8ae -->
+- Cel: Ctrl+Z dla kopiowania, przenoszenia i usuwania
+- Rezultat: Wersja 0.4.0: cofanie do 50 operacji, operacje na plikach w tle. Pliki.exe zaktualizowany.
+- Zmiany: src/jobs.rs, src/menu.rs, src/drop.rs, src/main.rs, src/list.rs, src/smoke.rs, tools/window_tests.ps1, Cargo.toml, dokumentacja
+- Weryfikacja: check.ps1, testy okna navigation i operations OK w release, w tym łączenie folderów, inny dysk, konflikt z nowszym plikiem i zamknięcie okna w trakcie kopiowania. EXE zgodny.
+- Otwarte / następny krok: Wolne kopiowanie wielu małych plików przez mechanizm Windows (1000 plików 5,4 s, wprost w 4 wątkach 0,3 s). Ocena użytkownika.
+
 ## 2026-12-23 17:39 +0100 — Claude
 <!-- session-id: 9f112845-0301-400c-ad1f-96bea400ced8 -->
 - Cel: Ekstremalna szybkość na komputerze użytkownika

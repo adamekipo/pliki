@@ -1,4 +1,8 @@
-use crate::{App, places, shell};
+use crate::{
+    App,
+    jobs::{self, Job, Record, Step},
+    places, shell,
+};
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
@@ -8,6 +12,7 @@ use std::{
 use windows::{
     Win32::{
         Foundation::*,
+        System::{DataExchange::GetClipboardSequenceNumber, Diagnostics::Debug::MessageBeep},
         UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
     core::{Error, HRESULT, HSTRING, Interface, PCSTR, PCWSTR, PSTR, Result, s, w},
@@ -63,7 +68,7 @@ impl Popup {
     }
     // Virtual places list files kept elsewhere, so nothing there can be
     // renamed, moved or deleted by accident.
-    fn build(count: usize, directory: bool, real: bool) -> Result<Self> {
+    fn build(count: usize, directory: bool, real: bool, undo: Option<&str>) -> Result<Self> {
         let menu = Self(unsafe { CreatePopupMenu()? });
         if count > 0 {
             if count == 1 {
@@ -104,6 +109,9 @@ impl Popup {
         } else {
             menu.line(CREATE, "Nowy folder\tCtrl+Shift+N")?;
             menu.line(PASTE, "Wklej\tCtrl+V")?;
+            if let Some(undo) = undo {
+                menu.line(UNDO, &format!("Cofnij {undo}\tCtrl+Z"))?;
+            }
             menu.line(COPY_PATH, "Kopiuj ścieżkę folderu")?;
             menu.line(0, "")?;
         }
@@ -112,14 +120,14 @@ impl Popup {
     }
 }
 
-pub(crate) fn remove(hwnd: HWND, paths: &[String], permanent: bool, ask: bool) -> Result<()> {
+pub(crate) fn remove(app: &App, paths: &[String], permanent: bool, ask: bool) -> Result<()> {
     if paths.is_empty() {
         return Ok(());
     }
     if paths.iter().any(|path| Path::new(path).parent().is_none()) {
         return Err(Error::new(E_ACCESSDENIED, "Nie można usunąć dysku."));
     }
-    let flags = if permanent {
+    if permanent && ask {
         let count = paths.len();
         let names: Vec<_> = paths.iter().take(4).map(|p| places::label(p)).collect();
         let prompt = format!(
@@ -127,26 +135,55 @@ pub(crate) fn remove(hwnd: HWND, paths: &[String], permanent: bool, ask: bool) -
             names.join("\n"),
             if count > 4 { "\n…" } else { "" }
         );
-        if ask
-            && unsafe {
-                MessageBoxW(
-                    Some(hwnd),
-                    &HSTRING::from(prompt),
-                    w!("Trwałe usuwanie"),
-                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
-                )
-            } != IDYES
-        {
+        let answer = unsafe {
+            MessageBoxW(
+                Some(app.hwnd),
+                &HSTRING::from(prompt),
+                w!("Trwałe usuwanie"),
+                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+            )
+        };
+        if answer != IDYES {
             return Ok(());
         }
-        FOF_NOCONFIRMATION
-    } else {
-        FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD | FOF_WANTNUKEWARNING
+    }
+    let paths = paths.to_vec();
+    app.jobs
+        .start(app.hwnd, Job::Delete { paths, permanent }, 0);
+    Ok(())
+}
+
+fn paste(app: &App, dir: String) -> Result<()> {
+    let hwnd = app.hwnd;
+    let Some((paths, cut)) = jobs::clipboard(hwnd) else {
+        shell::invoke(&shell::background(&dir, hwnd)?, s!("paste"), hwnd)?;
+        app.list.changed();
+        return Ok(());
     };
-    unsafe {
-        let op = shell::operation(hwnd, flags)?;
-        op.DeleteItems(&shell::items(paths)?)?;
-        op.PerformOperations()
+    if !cut {
+        app.jobs.start(hwnd, Job::Copy { paths, dir }, 0);
+        return Ok(());
+    }
+    let paths = jobs::outside(paths, &dir);
+    if !paths.is_empty() {
+        let ticket = unsafe { GetClipboardSequenceNumber() } as usize;
+        app.jobs.start(hwnd, Job::Move { paths, dir }, ticket);
+    }
+    Ok(())
+}
+
+fn undo(app: &App) {
+    // During a long copy it would take back something older by surprise.
+    let last = if app.jobs.busy() {
+        None
+    } else {
+        app.jobs.last()
+    };
+    match last {
+        Some(record) => app.jobs.start(app.hwnd, Job::Undo(record), 0),
+        None => unsafe {
+            let _ = MessageBeep(MB_OK);
+        },
     }
 }
 
@@ -178,6 +215,11 @@ pub(crate) fn new_folder(base: &Path) -> std::io::Result<PathBuf> {
 
 fn create(app: &App, dir: &str) -> Result<()> {
     let path = new_folder(Path::new(dir)).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+    app.jobs.remember(Record {
+        label: "tworzenie folderu",
+        steps: vec![Step::Created(path.to_string_lossy().into_owned())],
+        lost: None,
+    });
     app.sidebar.refresh(dir);
     app.list.want(places::label(&path.to_string_lossy()), true);
     Ok(())
@@ -216,18 +258,8 @@ fn execute(app: &App, id: usize) -> Result<()> {
             shell::invoke(&shell::menu(&[dir])?, s!("properties"), hwnd)?
         }
         COPY_PATH if paths.is_empty() => app.action(crate::COPY)?,
-        PASTE if real => {
-            shell::invoke(&shell::background(&dir, hwnd)?, s!("paste"), hwnd)?;
-            list.changed();
-        }
-        UNDO => {
-            // Undoing other operations belongs to the Windows folder view.
-            let last = list.renamed.take();
-            if let Some((old, new)) = last {
-                rename(hwnd, &new, places::label(&old))?;
-                list.want(places::label(&old), false);
-            }
-        }
+        PASTE if real => paste(app, dir)?,
+        UNDO => undo(app),
         CREATE if real => create(app, &dir)?,
         _ if paths.is_empty() => {}
         OPEN => app.open_files(),
@@ -262,11 +294,7 @@ fn execute(app: &App, id: usize) -> Result<()> {
             list.mark_cut(paths);
         }
         RENAME => list.rename(),
-        RECYCLE | ERASE => {
-            let result = remove(hwnd, &paths, id == ERASE, true);
-            list.changed();
-            result?;
-        }
+        RECYCLE | ERASE => remove(app, &paths, id == ERASE, true)?,
         ZIP_OPEN | ZIP_ADD => archive(&paths, id == ZIP_ADD)?,
         _ => {}
     }
@@ -284,6 +312,10 @@ pub fn report(hwnd: HWND, error: Error) {
         HRESULT::from_win32(ERROR_CANCELLED.0),
         COPYENGINE_E_USER_CANCELLED,
     ];
+    if cfg!(test) {
+        println!("   komunikat: {error}");
+        return;
+    }
     if !quiet.contains(&error.code()) {
         unsafe {
             MessageBoxW(
@@ -349,7 +381,12 @@ fn popup(app: &App, lp: LPARAM) -> Result<()> {
         let paths: Vec<_> = chosen.into_iter().map(|(p, _)| p).collect();
         return system(app, point, &paths, &dir);
     }
-    let menu = Popup::build(chosen.len(), chosen.len() == 1 && chosen[0].1, real)?;
+    let menu = Popup::build(
+        chosen.len(),
+        chosen.len() == 1 && chosen[0].1,
+        real,
+        app.jobs.label(),
+    )?;
     let id = track(menu.0, point, app.hwnd);
     if id != 0 && dir == app.list.path() {
         execute(app, id)?;
@@ -403,6 +440,12 @@ fn system(app: &App, point: POINT, paths: &[String], dir: &str) -> Result<()> {
         if verb.starts_with(b"rename\0") {
             app.list.rename();
             return Ok(());
+        }
+        // Done by us, these can be undone.
+        for (name, own) in [(&b"paste\0"[..], PASTE), (&b"delete\0"[..], RECYCLE)] {
+            if verb.starts_with(name) && Path::new(dir).is_absolute() {
+                return execute(app, own);
+            }
         }
         context.InvokeCommand(&CMINVOKECOMMANDINFO {
             cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32,

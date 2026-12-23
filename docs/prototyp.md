@@ -16,7 +16,7 @@ Okno przesuniesz za pasek z nazwą folderu. Podwójne kliknięcie tego paska mak
 
 W zwykłym folderze kliknij prawym przyciskiem na liście plików. Menu dla zaznaczenia zawiera m.in. otwieranie, zmianę nazwy, kopiowanie, wycinanie, właściwości i dwa tryby usuwania. Dla pojedynczego pliku możesz wybrać program. Przy wykrytym 7-Zip dostępne są otwarcie w 7-Zip i dodanie do archiwum. Kliknięcie tła otwiera menu tworzenia folderu, wklejania, kopiowania ścieżki i właściwości. Shift + prawy przycisk otwiera menu Windows. „Ostatnie” i „Ten komputer” mają krótsze menu.
 
-Skróty na liście: Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, Ctrl+Shift+N (nowy folder), F2 (zmiana nazwy), Delete, Shift+Delete, Alt+Enter (właściwości). Ctrl+Z cofa ostatnią zmianę nazwy.
+Skróty na liście: Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, Ctrl+Shift+N (nowy folder), F2 (zmiana nazwy), Delete, Shift+Delete, Alt+Enter (właściwości). Ctrl+Z cofa kolejno kopiowanie, przenoszenie, usuwanie do Kosza, zmianę nazwy, tworzenie folderu i przeciąganie. To samo jest w menu tła jako „Cofnij…”. Cofnięte kopie trafiają do Kosza.
 
 Operacje na plikach są rzeczywiste. „Usuń na stałe” prosi o potwierdzenie i pomija Kosz. Shift+Delete również pomija Kosz.
 
@@ -56,5 +56,5 @@ Testy są w `src/smoke.rs`. Skrypt tworzy dane, uruchamia podane testy równoleg
 ```
 
 - `navigation` sprawdza przyciski, klawisze, drzewo, historię i zmiany z innego programu.
-- `operations` sprawdza kopiowanie, przenoszenie, usuwanie i zmianę nazwy. Działa w osobnej stacji okien, więc nie rusza schowka użytkownika.
+- `operations` sprawdza kopiowanie, przenoszenie, usuwanie, zmianę nazwy i ich cofanie, także na innym dysku. Skrypt usuwa potem z Kosza pliki testu. Działa w osobnej stacji okien, więc nie rusza schowka użytkownika.
 - `visible`, `speed` i `thumbnails` to pomiary. Uruchamiaj je pojedynczo, bo równoległe zakłócają wyniki. `visible` podaje, po ilu milisekundach zmieniał się obraz okna.
