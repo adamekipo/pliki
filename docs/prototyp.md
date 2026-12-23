@@ -6,7 +6,7 @@ Drzewo po lewej rozwija ścieżkę od dysku do aktualnego folderu, zaznacza go i
 
 Uruchomienie bez wskazanego folderu, np. przez Win+E, otwiera folder ostatnio zamkniętego okna, a gdy go nie ma, „Ostatnie”.
 
-Gwiazdka w polu adresu dodaje bieżący folder do „Ulubionych”, a wypełniona usuwa go z listy. Ikona obok kopiuje ścieżkę i na chwilę pokazuje ptaszek, a ikona konsoli otwiera PowerShell w bieżącym folderze. Po najechaniu na przycisk pojawia się jego opis. Zwykłe skróty systemowe są w sekcji „Foldery”.
+Gwiazdka w polu adresu dodaje bieżący folder do „Ulubionych”, a wypełniona usuwa go z listy. Ikona obok kopiuje ścieżkę i na chwilę pokazuje ptaszek, a ikona konsoli otwiera PowerShell w bieżącym folderze. Ikona robota otwiera tam Claude Code. Po najechaniu na przycisk pojawia się jego opis. Zwykłe skróty systemowe są w sekcji „Foldery”.
 
 „Ostatnie” pokazują do 50 różnych plików i folderów, od najnowszego. Dwuklik lub Enter otwiera pozycję, F5 odświeża listę. Aplikacja łączy historię odwiedzonych folderów i plików otwartych z tej listy z dostępnymi skrótami z katalogu Recent systemu Windows. Uwzględnia późniejsze modyfikacje znanych plików. Programy, które nie zgłaszają plików Windows, mogą nie trafić do historii. Dane aplikacji są w `%LOCALAPPDATA%\ExplorerRust\favorites.json` oraz `visits.json`.
 

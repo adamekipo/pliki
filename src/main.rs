@@ -43,6 +43,7 @@ const TILES: usize = 106;
 const LESS: usize = 107;
 const MORE: usize = 108;
 const PIN: usize = 109;
+const CLAUDE: usize = 116;
 // 110 to 113 are the address, the tree, the list and the pinned folders.
 const CONSOLE: usize = 114;
 const MINIMIZE: usize = 120;
@@ -57,6 +58,7 @@ const BUTTONS: &[(usize, &str, &str)] = &[
     (NEXT, "\u{e72a}", "Dalej (Alt+→)"),
     (UP, "\u{e74a}", "Folder wyżej (Alt+↑)"),
     (CONSOLE, "\u{e756}", "Otwórz tu PowerShell"),
+    (CLAUDE, "\u{e99a}", "Otwórz tu Claude Code"),
     (COPY, "\u{e8c8}", "Kopiuj ścieżkę"),
     (PIN, "\u{e734}", "Dodaj do ulubionych"),
     (DETAILS, "\u{e8fd}", "Szczegóły"),
@@ -705,6 +707,7 @@ impl App {
             BACK => self.list.travel(How::Back),
             NEXT => self.list.travel(How::Next),
             CONSOLE => self.console(""),
+            CLAUDE => self.console("-NoExit -Command claude"),
             UP => self.list.up(),
             COPY => {
                 self.address();
