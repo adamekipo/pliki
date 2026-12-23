@@ -1,5 +1,7 @@
 // Shows the chosen file in a large window without starting any program.
+mod image;
 mod load;
+mod markdown;
 mod play;
 
 use crate::{
@@ -18,7 +20,14 @@ use windows::{
         Foundation::*,
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
-        UI::{Controls::EM_SETMARGINS, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        UI::{
+            Controls::{
+                EM_SETMARGINS, EM_SETRECT,
+                RichEdit::{EM_EXLIMITTEXT, EM_SETTEXTEX, SETTEXTEX, ST_DEFAULT},
+            },
+            Input::KeyboardAndMouse::*,
+            WindowsAndMessaging::*,
+        },
     },
     core::{HSTRING, PCWSTR, Result, w},
 };
@@ -30,8 +39,12 @@ const TIMER: usize = 1;
 const HEAD: i32 = 52;
 const FOOT: i32 = 48;
 const EDGE: i32 = 16;
+const KEPT: usize = 6;
 
-// Loading of an older file gives up when it sees a newer number.
+// The file, the time of its last change and the page.
+type Key = (String, u64, u32);
+
+// Grows with every shown file. Reading gives up when its file was passed by.
 static ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
@@ -39,9 +52,14 @@ pub struct Preview {
     window: Cell<HWND>,
     screen: Cell<HWND>,
     text: Cell<HWND>,
+    // Formatted text. Created with the first use.
+    rich: Cell<HWND>,
     font: Cell<HFONT>,
     shown: RefCell<Option<(String, Entry)>>,
-    content: RefCell<Option<Content>>,
+    content: RefCell<Option<(Key, Content)>>,
+    // Files read in advance or a moment ago, and those being read.
+    ready: RefCell<Vec<(Key, Content)>>,
+    asked: RefCell<Vec<Key>>,
     player: RefCell<Option<Player>>,
     page: Cell<u32>,
     wheel: Cell<i32>,
@@ -63,6 +81,10 @@ impl App {
         let Some((path, entry)) = self.list.focused_file() else {
             return;
         };
+        // With an open preview such a file shows only its name.
+        if !load::supported(&entry) && !self.previewing() {
+            return;
+        }
         if self.preview.window.get().is_invalid()
             && let Err(e) = self.create_preview()
         {
@@ -74,7 +96,7 @@ impl App {
         }
         self.preview.page.set(0);
         self.stop_player();
-        let sound = entry.has_length() && !entry.remote();
+        let sound = load::plays(&entry);
         *self.preview.shown.borrow_mut() = Some((path.clone(), entry));
         // The old picture stays until the new one is ready, which looks calmer.
         self.load_preview();
@@ -188,48 +210,189 @@ impl App {
         let Some((path, entry)) = self.preview.shown.borrow().clone() else {
             return;
         };
-        let id = ID.fetch_add(1, Relaxed) + 1;
+        let page = self.preview.page.get();
+        ID.fetch_add(1, Relaxed);
+        let ready = {
+            let mut ready = self.preview.ready.borrow_mut();
+            let found = ready
+                .iter()
+                .position(|(key, _)| (&key.0, key.1, key.2) == (&path, entry.time, page));
+            found.map(|i| ready.remove(i))
+        };
+        match ready {
+            Some((key, content)) => self.fill_preview(key, content),
+            None => self.read_preview(path, entry, page),
+        }
+    }
+    // The neighbours are read in advance, so that arrows show them at once.
+    fn read_beside(&self) {
+        let shown = self.preview.shown.borrow().clone();
+        let (page, count) = match self.preview.content.borrow().as_ref().map(|c| &c.1) {
+            Some(Content::Page(_, page, count)) => (*page, *count),
+            _ => (0, 0),
+        };
+        if let Some((path, entry)) = shown
+            && page + 1 < count
+        {
+            let key = (path.clone(), entry.time, page + 1);
+            if !self
+                .preview
+                .ready
+                .borrow()
+                .iter()
+                .any(|(old, _)| *old == key)
+            {
+                self.read_preview(path, entry, page + 1);
+            }
+        }
+        for next in [true, false] {
+            if let Some((_, path, entry)) = self.list.beside(next, load::supported)
+                && !self
+                    .preview
+                    .ready
+                    .borrow()
+                    .iter()
+                    .any(|(key, _)| key.0 == path)
+            {
+                self.read_preview(path, entry, 0);
+            }
+        }
+    }
+    fn read_preview(&self, path: String, entry: Entry, page: u32) {
+        let key: Key = (path, entry.time, page);
+        if self.preview.asked.borrow().contains(&key) {
+            return;
+        }
+        self.preview.asked.borrow_mut().push(key.clone());
+        let id = ID.load(Relaxed);
         let body = self.preview_body();
         let room = SIZE {
             cx: (body.right - body.left).max(1),
             cy: (body.bottom - body.top).max(1),
         };
-        let (page, window) = (
-            self.preview.page.get(),
-            self.preview.window.get().0 as usize,
-        );
+        let window = self.preview.window.get().0 as usize;
         std::thread::spawn(move || {
             // Holding an arrow key passes many files in a moment.
-            if ID.load(Relaxed) != id {
-                return;
-            }
-            let content = load::load(&path, &entry, room, page);
-            let content = Box::into_raw(Box::new((id, content)));
+            let late = ID.load(Relaxed) > id + 1;
+            let content = (!late).then(|| load::load(&key.0, &entry, room, page));
+            let answer = Box::into_raw(Box::new((key, content)));
             unsafe {
                 let window = Some(HWND(window as *mut _));
-                if PostMessageW(window, LOADED, WPARAM(0), LPARAM(content as isize)).is_err() {
-                    drop(Box::from_raw(content));
+                if PostMessageW(window, LOADED, WPARAM(0), LPARAM(answer as isize)).is_err() {
+                    drop(Box::from_raw(answer));
                 }
             }
         });
     }
-    fn loaded_preview(&self, id: u64, content: Content) {
-        if id != ID.load(Relaxed) || !self.previewing() {
-            return;
+    fn loaded_preview(&self, key: Key, content: Option<Content>) {
+        self.preview
+            .asked
+            .borrow_mut()
+            .retain(|asked| *asked != key);
+        let current = match &*self.preview.shown.borrow() {
+            Some((path, entry)) => (path.clone(), entry.time, self.preview.page.get()),
+            None => return,
+        };
+        match content {
+            Some(content) if key == current => self.fill_preview(key, content),
+            Some(content) => self.keep(key, content),
+            // It was passed by and came back before the answer.
+            None if key == current => self.load_preview(),
+            None => {}
         }
+    }
+    fn keep(&self, key: Key, content: Content) {
+        let mut ready = self.preview.ready.borrow_mut();
+        ready.retain(|(old, _)| *old != key);
+        ready.push((key, content));
+        if ready.len() > KEPT {
+            ready.remove(0);
+        }
+    }
+    fn fill_preview(&self, key: Key, content: Content) {
         let text = self.preview.text.get();
         let show = matches!(content, Content::Text(..));
         unsafe {
             if let Content::Text(value, _) = &content {
                 let _ = SetWindowTextW(text, &HSTRING::from(value));
+                let mut area = client(text);
+                area.left += self.px(16);
+                area.top += self.px(14);
+                let area = Some(LPARAM(&area as *const _ as isize));
+                SendMessageW(text, EM_SETRECT, None, area);
             }
             let _ = ShowWindow(text, if show { SW_SHOWNA } else { SW_HIDE });
+        }
+        if let Content::Rich(page, _) = &content {
+            self.show_rich(page);
+        } else {
+            self.hide_rich();
         }
         if let Content::Page(_, page, _) = &content {
             self.preview.page.set(*page);
         }
-        *self.preview.content.borrow_mut() = Some(content);
+        let old = self.preview.content.replace(Some((key, content)));
+        if let Some((key, content)) = old {
+            self.keep(key, content);
+        }
         self.repaint_preview();
+        self.read_beside();
+    }
+    fn show_rich(&self, page: &str) {
+        let body = self.preview_body();
+        let (w, h) = (body.right - body.left, body.bottom - body.top);
+        unsafe {
+            if self.preview.rich.get().is_invalid() {
+                let style = ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_NOHIDESEL;
+                let rich = CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("RICHEDIT50W"),
+                    None,
+                    WS_CHILD | WS_VSCROLL | WINDOW_STYLE(style as u32),
+                    body.left,
+                    body.top,
+                    w,
+                    h,
+                    Some(self.preview.window.get()),
+                    None,
+                    None,
+                    None,
+                );
+                self.preview.rich.set(rich.unwrap_or_default());
+            }
+            let rich = self.preview.rich.get();
+            let _ = MoveWindow(rich, body.left, body.top, w, h, false);
+            SendMessageW(rich, EM_EXLIMITTEXT, None, Some(LPARAM(16 << 20)));
+            let format = SETTEXTEX {
+                flags: ST_DEFAULT,
+                codepage: 0,
+            };
+            let page: Vec<u8> = page.bytes().chain([0]).collect();
+            let format = Some(WPARAM(&format as *const _ as usize));
+            let page = Some(LPARAM(page.as_ptr() as isize));
+            SendMessageW(rich, EM_SETTEXTEX, format, page);
+            // Lines across a whole wide screen are hard to read.
+            let column = self.px(markdown::WIDTH as i32 / 15).min(w - self.px(40));
+            let side = (w - column) / 2;
+            let area = RECT {
+                left: side,
+                top: self.px(20),
+                right: side + column,
+                bottom: h - self.px(8),
+            };
+            SendMessageW(
+                rich,
+                EM_SETRECT,
+                None,
+                Some(LPARAM(&area as *const _ as isize)),
+            );
+            let _ = ShowWindow(rich, SW_SHOWNA);
+        }
+    }
+    fn hide_rich(&self) {
+        unsafe {
+            let _ = ShowWindow(self.preview.rich.get(), SW_HIDE);
+        }
     }
     fn repaint_preview(&self) {
         unsafe {
@@ -251,8 +414,10 @@ impl App {
         }
         ID.fetch_add(1, Relaxed);
         self.stop_player();
+        self.hide_rich();
         self.preview.shown.take();
         self.preview.content.take();
+        self.preview.ready.take();
         unsafe {
             let window = self.preview.window.get();
             let _ = KillTimer(Some(window), TIMER);
@@ -277,7 +442,7 @@ impl App {
         }
     }
     fn turn_page(&self, step: i32) {
-        let count = match &*self.preview.content.borrow() {
+        let count = match self.preview.content.borrow().as_ref().map(|c| &c.1) {
             Some(Content::Page(_, _, count)) => *count,
             _ => return,
         };
@@ -291,7 +456,8 @@ impl App {
     // Whether the key was used up, or nothing when it is for others.
     pub fn preview_key(&self, hwnd: HWND, key: VIRTUAL_KEY, ctrl: bool) -> Option<bool> {
         let list = hwnd == self.list.hwnd;
-        let text = hwnd == self.preview.text.get() && !hwnd.is_invalid();
+        let texts = [self.preview.text.get(), self.preview.rich.get()];
+        let text = !hwnd.is_invalid() && texts.contains(&hwnd);
         if !self.previewing() {
             if list && key == VK_SPACE && !ctrl {
                 self.show_preview();
@@ -313,7 +479,8 @@ impl App {
             VK_C | VK_A if text && ctrl => Some(false),
             VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT if text => {
                 self.focus_list();
-                self.list.step(matches!(key, VK_DOWN | VK_RIGHT));
+                self.list
+                    .step(matches!(key, VK_DOWN | VK_RIGHT), load::supported);
                 Some(true)
             }
             VK_PRIOR | VK_NEXT => {
@@ -323,8 +490,11 @@ impl App {
                 self.scroll_preview(line.0, 1);
                 Some(true)
             }
-            VK_LEFT | VK_RIGHT if list && self.list.zoom() == 0 && !self.list.on_board() => {
-                self.list.step(key == VK_RIGHT);
+            VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT
+                if self.list.zoom() == 0 && !self.list.on_board() =>
+            {
+                self.list
+                    .step(matches!(key, VK_DOWN | VK_RIGHT), load::supported);
                 Some(true)
             }
             VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_HOME | VK_END => None,
@@ -336,11 +506,14 @@ impl App {
         }
     }
     fn scroll_preview(&self, line: i32, times: i32) {
-        if matches!(&*self.preview.content.borrow(), Some(Content::Text(..))) {
-            for _ in 0..times {
-                let line = Some(WPARAM(line as usize));
-                unsafe { SendMessageW(self.preview.text.get(), WM_VSCROLL, line, None) };
-            }
+        let text = match self.preview.content.borrow().as_ref().map(|c| &c.1) {
+            Some(Content::Text(..)) => self.preview.text.get(),
+            Some(Content::Rich(..)) => self.preview.rich.get(),
+            _ => return,
+        };
+        for _ in 0..times {
+            let line = Some(WPARAM(line as usize));
+            unsafe { SendMessageW(text, WM_VSCROLL, line, None) };
         }
     }
     fn wheel_preview(&self, turn: i32) {
@@ -434,6 +607,7 @@ impl App {
             return;
         };
         let content = self.preview.content.borrow();
+        let content = content.as_ref().map(|(_, content)| content);
         let close = self.close_button();
         let ink = theme::INK;
         theme::label(
@@ -448,12 +622,14 @@ impl App {
         if !entry.folder {
             about.insert(0, disk::kilobytes(entry.size));
         }
-        match &*content {
+        match content {
             Some(Content::Picture(_, size)) if !size.is_empty() => about.insert(0, size.clone()),
             Some(Content::Page(_, page, count)) => {
                 about.insert(0, format!("Strona {} z {count}", page + 1));
             }
-            Some(Content::Text(_, true)) => about.insert(0, "Początek pliku".into()),
+            Some(Content::Text(_, true) | Content::Rich(_, true)) => {
+                about.insert(0, "Początek pliku".into())
+            }
             _ => {}
         }
         let head = |left, right| RECT {
@@ -471,7 +647,7 @@ impl App {
         theme::label(dc, &about, &facts, small, theme::MUTED, DT_RIGHT);
 
         let body = self.preview_body();
-        match &*content {
+        match content {
             Some(Content::Picture(picture, _) | Content::Page(picture, ..)) => {
                 let x = (body.left + body.right - picture.width) / 2;
                 let y = (body.top + body.bottom - picture.height) / 2;
@@ -490,7 +666,7 @@ impl App {
                 top: all.bottom - self.px(FOOT),
                 ..*all
             };
-            let text = if matches!(&*content, Some(Content::Page(_, _, 2..))) {
+            let text = if matches!(content, Some(Content::Page(_, _, 2..))) {
                 "Strzałki: inny plik     Page Down: następna strona     Spacja: zamknij"
             } else {
                 "Strzałki: inny plik     Spacja: zamknij"
@@ -551,6 +727,16 @@ impl App {
         theme::label(dc, &text, &time, small, muted, DT_RIGHT);
     }
     #[cfg(test)]
+    pub fn preview_ready(&self) -> bool {
+        let shown = self.preview.shown.borrow().as_ref().map(|s| s.0.clone());
+        let content = self.preview.content.borrow();
+        shown.is_some()
+            && shown.as_ref() == content.as_ref().map(|c| &c.0.0)
+            && content
+                .as_ref()
+                .is_some_and(|c| c.0.2 == self.preview.page.get())
+    }
+    #[cfg(test)]
     pub fn preview_state(&self) -> String {
         let Some((path, _)) = self.preview.shown.borrow().clone() else {
             return "zamknięty".into();
@@ -562,11 +748,12 @@ impl App {
             let failed = state.failed.load(Relaxed);
             return format!("{name}: gra {playing}, błąd {failed}");
         }
-        let content = match &*self.preview.content.borrow() {
+        let content = match self.preview.content.borrow().as_ref().map(|c| &c.1) {
             Some(Content::Picture(picture, size)) => {
                 format!("obraz {} {size}", picture.width.max(picture.height) > 100)
             }
             Some(Content::Text(..)) => crate::text(self.preview.text.get()),
+            Some(Content::Rich(..)) => crate::text(self.preview.rich.get()),
             Some(Content::Page(_, page, count)) => format!("strona {page} z {count}"),
             Some(Content::Nothing) => "nic".into(),
             None => "czeka".into(),
@@ -579,9 +766,9 @@ impl App {
 extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         if msg == LOADED {
-            let (id, content) = *Box::from_raw(lp.0 as *mut (u64, Content));
+            let (key, content) = *Box::from_raw(lp.0 as *mut (Key, Option<Content>));
             if let Some(app) = app() {
-                app.loaded_preview(id, content);
+                app.loaded_preview(key, content);
             }
             return LRESULT(0);
         }

@@ -28,7 +28,7 @@ Ctrl+Shift+C kopiuje ścieżki wszystkich zaznaczonych plików, każdą w osobne
 
 Skróty na liście: Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, Ctrl+Shift+N (nowy folder), F2 (zmiana nazwy), Delete, Shift+Delete, Alt+Enter (właściwości). Ctrl+Z cofa kolejno kopiowanie, przenoszenie, usuwanie do Kosza, zmianę nazwy, tworzenie folderu i przeciąganie. To samo jest w menu tła jako „Cofnij…”. Cofnięte kopie trafiają do Kosza.
 
-Spacja pokazuje zaznaczony plik w dużym oknie bez uruchamiania programu: obraz, film, dźwięk, PDF albo tekst. Strzałki przechodzą do następnego pliku, Page Down do następnej strony PDF, a spacja lub Escape zamyka podgląd. Kliknięcie filmu zatrzymuje go i wznawia. Program odtwarza tylko formaty obsługiwane przez Windows; dla innych pokazuje klatkę lub ikonę.
+Spacja pokazuje zaznaczony plik w dużym oknie bez uruchamiania programu: obraz, film, dźwięk, PDF, Markdown albo tekst. Strzałki przechodzą do następnego takiego pliku, Page Down do następnej strony PDF, a spacja lub Escape zamyka podgląd. Inne rodzaje plików nie mają podglądu. Kliknięcie filmu zatrzymuje go i wznawia. Program odtwarza tylko formaty obsługiwane przez Windows. PDF rysuje silnik wbudowany w Windows, bez Acrobata. Sąsiednie pliki i następna strona wczytują się z wyprzedzeniem.
 
 Operacje na plikach są rzeczywiste. „Usuń na stałe” prosi o potwierdzenie i pomija Kosz. Shift+Delete również pomija Kosz.
 

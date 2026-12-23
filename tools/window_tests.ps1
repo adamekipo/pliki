@@ -22,7 +22,7 @@ function Clear-TestBin([string]$Root) {
 $jobs = foreach ($t in $Tests) {
     $root = & "$PSScriptRoot\test_workspace.ps1" -Large
     $env:EXPLORER_TEST_ROOT = $root
-    $log = Join-Path $env:TEMP "pliki-$t-$PID"
+    $log = Join-Path $env:TEMP "pliki-$($t -replace ':','_')-$PID"
     $p = Start-Process $exe "smoke::$t --ignored --nocapture" -PassThru -NoNewWindow -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
     $null = $p.Handle
     [pscustomobject]@{ Name=$t; Process=$p; Root=$root; Log=$log }

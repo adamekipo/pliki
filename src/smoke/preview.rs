@@ -117,12 +117,18 @@ fn window() -> Result<()> {
     shows("5.mp3: gra false, błąd true");
     println!("OK: uszkodzony dźwięk nie psuje podglądu");
     press(VK_DOWN);
-    pump_until("inny plik", || {
-        a.preview_state().starts_with("6.bin: obraz")
-    });
+    wait(200);
+    shows("5.mp3: gra false, błąd true");
+    press(VK_UP);
+    shows("4.wav: gra true, błąd false");
+    println!("OK: strzałka pomija pliki bez podglądu");
     press(VK_SPACE);
     assert_eq!(a.preview_state(), "zamknięty");
     println!("OK: spacja zamyka");
+    a.list.pick(&["6.bin"]);
+    press(VK_SPACE);
+    assert_eq!(a.preview_state(), "zamknięty");
+    println!("OK: inne rodzaje plików bez podglądu");
 
     // A played file can be removed at once.
     a.list.pick(&["4.wav"]);
@@ -131,12 +137,87 @@ fn window() -> Result<()> {
     a.close_preview();
     std::fs::remove_file(format!(r"{dir}\4.wav")).unwrap();
     println!("OK: plik wolny zaraz po zamknięciu");
+    std::fs::write(format!(r"{dir}\7.md"), "# Żółw\n\n- **raz**\n").unwrap();
+    pump_until("nowy plik", || {
+        a.list.pick(&["7.md"]);
+        let file = a.list.focused_file();
+        file.is_some_and(|(_, entry)| entry.name == "7.md")
+    });
+    press(VK_SPACE);
+    let formatted = || a.preview_state().replace(['\r', '\n'], "|");
+    pump_until("markdown", || formatted().starts_with("7.md: Żółw|"));
+    assert!(formatted().contains("raz") && !formatted().contains("**"));
+    println!("OK: sformatowany Markdown");
+    a.close_preview();
     a.list.pick(&["1.txt"]);
     a.show_preview();
     a.list.open(&root);
     pump_until("inny folder", || a.list.path() == root);
     assert_eq!(a.preview_state(), "zamknięty");
     println!("OK: zmiana folderu zamyka podgląd");
+    std::mem::drop(a);
+    finish(hwnd);
+    Ok(())
+}
+
+// How long the user waits for each kind of file. The copies are new to Windows.
+#[test]
+#[ignore = "pomiar, wymaga EXPLORER_SPEED_DIRS z plikami"]
+fn speed() -> Result<()> {
+    let root = std::env::var("EXPLORER_TEST_ROOT").unwrap();
+    let dir = format!(r"{root}\Pomiar");
+    std::fs::create_dir(&dir).unwrap();
+    let from = std::env::var("EXPLORER_SPEED_DIRS").unwrap();
+    let mut names = Vec::new();
+    for file in std::fs::read_dir(from).unwrap().flatten() {
+        std::fs::copy(
+            file.path(),
+            std::path::Path::new(&dir).join(file.file_name()),
+        )
+        .unwrap();
+        names.push(file.file_name().into_string().unwrap());
+    }
+    names.sort();
+    unsafe {
+        OleInitialize(None)?;
+    }
+    let hwnd = create(&dir)?;
+    let a = app().unwrap();
+    pump_until("folder", || a.list.path() == dir);
+    for name in &names {
+        let mut times = Vec::new();
+        for _ in 0..3 {
+            a.list.pick(&[name]);
+            let start = Instant::now();
+            a.show_preview();
+            let call = start.elapsed();
+            pump_until(name, || a.preview_ready());
+            times.push((call, start.elapsed()));
+            wait(700);
+            a.close_preview();
+        }
+        println!("INFO {name}: {times:.1?}");
+    }
+    a.list.step(true, |_| true);
+    a.show_preview();
+    wait(900);
+    let start = Instant::now();
+    a.list.step(true, |_| true);
+    pump_until("następny", || a.preview_ready());
+    println!("INFO strzałka do następnego: {:.1?}", start.elapsed());
+    if let Some(name) = names.iter().find(|name| name.ends_with(".pdf")) {
+        a.close_preview();
+        a.list.pick(&[name]);
+        a.show_preview();
+        wait(900);
+        for _ in 0..3 {
+            let start = Instant::now();
+            a.preview_key(a.list.hwnd, VK_NEXT, false);
+            pump_until("strona", || a.preview_ready());
+            println!("INFO następna strona PDF: {:.1?}", start.elapsed());
+            wait(500);
+        }
+    }
     std::mem::drop(a);
     finish(hwnd);
     Ok(())

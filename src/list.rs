@@ -460,9 +460,19 @@ impl List {
         let entry = self.at(index)?;
         Some((self.full(&entry), entry))
     }
-    pub fn step(&self, next: bool) {
-        let index = self.next_item(-1, LVNI_FOCUSED) + if next { 1 } else { -1 };
-        if self.at(index).is_some() {
+    // The nearest wanted file before or after the current one.
+    pub fn beside(&self, next: bool, wanted: fn(&Entry) -> bool) -> Option<(i32, String, Entry)> {
+        let mut index = self.next_item(-1, LVNI_FOCUSED);
+        loop {
+            index += if next { 1 } else { -1 };
+            let entry = self.at(index)?;
+            if wanted(&entry) {
+                return Some((index, self.full(&entry), entry));
+            }
+        }
+    }
+    pub fn step(&self, next: bool, wanted: fn(&Entry) -> bool) {
+        if let Some((index, ..)) = self.beside(next, wanted) {
             self.select_only(index);
         }
     }

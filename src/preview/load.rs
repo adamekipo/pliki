@@ -1,4 +1,5 @@
 // Turns a file into something to look at. Runs on background threads only.
+use super::{image, markdown};
 use crate::{
     disk::Entry,
     shell::Com,
@@ -18,11 +19,12 @@ use windows::{
         Storage::EnhancedStorage::*,
         System::{
             Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize, IStream},
+            LibraryLoader::LoadLibraryW,
             WinRT::CreateStreamOverRandomAccessStream,
         },
         UI::Shell::{PropertiesSystem::*, *},
     },
-    core::{Error, HSTRING, Result},
+    core::{Error, GUID, HSTRING, Result, w},
 };
 
 // Enough to recognise a file. More text would only slow the window down.
@@ -32,46 +34,85 @@ pub enum Content {
     // The second value tells what there is besides the picture.
     Picture(Picture, String),
     Text(String, bool),
+    // Formatted text, and whether it is only the beginning.
+    Rich(String, bool),
     Page(Picture, u32, u32),
     Nothing,
 }
 
+const IMAGES: [&str; 16] = [
+    "jpg", "jpeg", "jfif", "png", "gif", "bmp", "webp", "tif", "tiff", "ico", "heic", "heif",
+    "avif", "psd", "ai", "svg",
+];
+const TEXTS: [&str; 34] = [
+    "md", "markdown", "txt", "log", "csv", "json", "jsonl", "xml", "yaml", "yml", "toml", "ini",
+    "cfg", "conf", "srt", "vtt", "html", "htm", "css", "scss", "js", "mjs", "ts", "tsx", "jsx",
+    "py", "rs", "php", "sql", "ps1", "sh", "bat", "cmd", "liquid",
+];
+
+// The same ending belongs to films and to TypeScript, which is far more common.
+pub fn plays(entry: &Entry) -> bool {
+    entry.has_length() && entry.extension() != "ts" && !entry.remote()
+}
+
+// Only common kinds of files, chosen by the name alone.
+pub fn supported(entry: &Entry) -> bool {
+    let end = entry.extension();
+    let end = end.as_str();
+    !entry.folder
+        && !entry.remote()
+        && (plays(entry) || end == "pdf" || IMAGES.contains(&end) || TEXTS.contains(&end))
+}
+
 pub fn load(path: &str, entry: &Entry, room: SIZE, page: u32) -> Content {
-    // Reading such a file would download it.
-    if entry.remote() {
-        return image(path, room, true);
+    let end = entry.extension();
+    let end = end.as_str();
+    if !supported(entry) {
+        return Content::Nothing;
     }
-    if entry.folder {
-        return image(path, room, false);
-    }
-    if entry.extension() == "pdf"
+    if end == "pdf"
         && let Ok(content) = pdf(path, room, page)
     {
         return content;
     }
-    if !entry.has_length()
-        && entry.size > 0
-        && let Some((text, cut)) = text(path)
-    {
+    if TEXTS.contains(&end) {
+        let Some((text, cut)) = text(path) else {
+            return Content::Nothing;
+        };
+        if matches!(end, "md" | "markdown") {
+            unsafe {
+                // Its first loading takes time, so it happens here.
+                let _ = LoadLibraryW(w!("msftedit.dll"));
+            }
+            return Content::Rich(markdown::rtf(&text), cut);
+        }
         return Content::Text(text, cut);
     }
-    image(path, room, false)
+    let _com = Com::new();
+    if IMAGES.contains(&end)
+        && let Ok((picture, w, h)) = image::read(path, room)
+    {
+        return Content::Picture(picture, format!("{w} × {h}"));
+    }
+    // A frame of a film, or a format that only another program understands.
+    thumbnail(
+        path,
+        room,
+        if plays(entry) {
+            SIIGBF_RESIZETOFIT
+        } else {
+            SIIGBF_THUMBNAILONLY
+        },
+    )
 }
 
-fn image(path: &str, room: SIZE, icon: bool) -> Content {
-    let _com = Com::new();
+fn thumbnail(path: &str, room: SIZE, kind: SIIGBF) -> Content {
     let wide = HSTRING::from(path);
-    let kind = if icon {
-        SIIGBF_ICONONLY
-    } else {
-        SIIGBF_RESIZETOFIT
-    };
     let result = unsafe {
         SHCreateItemFromParsingName::<_, _, IShellItemImageFactory>(&wide, None)
             .and_then(|item| item.GetImage(room, kind))
     };
     match result {
-        Ok(bitmap) if icon => Content::Picture(picture(bitmap), "Tylko w chmurze".into()),
         Ok(bitmap) => Content::Picture(picture(bitmap), size_in_pixels(&wide)),
         Err(_) => Content::Nothing,
     }
@@ -160,6 +201,9 @@ fn pdf(path: &str, room: SIZE, page: u32) -> Result<Content> {
     let options = PdfPageRenderOptions::new()?;
     options.SetDestinationWidth((size.Width * scale).max(1.) as u32)?;
     options.SetDestinationHeight((size.Height * scale).max(1.) as u32)?;
+    // Plain pixels: packing them into PNG would take longer than the drawing.
+    let plain = GUID::from_u128(0x69be8bb4_d66d_47c8_865a_ed1589433782);
+    options.SetBitmapEncoderId(plain)?;
     let memory = InMemoryRandomAccessStream::new()?;
     sheet
         .RenderWithOptionsToStreamAsync(&memory, &options)?
