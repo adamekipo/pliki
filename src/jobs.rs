@@ -329,6 +329,10 @@ fn outermost(steps: Vec<Step>) -> Vec<Step> {
     steps.into_iter().filter(|step| !inner(step)).collect()
 }
 
+fn on_window_thread(hwnd: HWND) -> bool {
+    unsafe { GetWindowThreadProcessId(hwnd, None) == GetCurrentThreadId() }
+}
+
 pub fn perform(hwnd: HWND, job: Job, ticket: usize) -> Done {
     let (kind, label, permanent) = match &job {
         Job::Undo(_) => {
@@ -344,22 +348,37 @@ pub fn perform(hwnd: HWND, job: Job, ticket: usize) -> Done {
     let notes = Rc::<RefCell<Notes>>::default();
     // On the thread of the window Windows does it all, because it keeps the
     // window alive meanwhile.
-    let own = unsafe { GetWindowThreadProcessId(hwnd, None) == GetCurrentThreadId() };
-    let (mut job, mut failed) = (job, Vec::new());
+    let own = on_window_thread(hwnd);
+    let (mut job, mut failed, mut husks) = (job, Vec::new(), Vec::new());
     let mut result = Ok(());
     let mut remains = true;
-    if let Job::Copy { paths, dir } = &mut job
-        && !own
-    {
-        let done = copy::run(hwnd, paths, dir);
-        let steps = done.created.into_iter().map(Step::Created);
-        notes.borrow_mut().steps.extend(steps);
+    let quick = match &job {
+        _ if own => None,
+        Job::Copy { paths, dir } => Some(copy::run(hwnd, paths, dir)),
+        Job::Move { paths, dir } => Some(copy::relocate(hwnd, paths, dir)),
+        Job::Delete { paths, permanent } if *permanent => Some(copy::destroy(hwnd, paths)),
+        _ => None,
+    };
+    if let Some(done) = quick {
+        let mut notes = notes.borrow_mut();
+        let created = done.created.into_iter().map(Step::Created);
+        notes.steps.extend(created);
+        let moved = done.moved.into_iter();
+        notes
+            .steps
+            .extend(moved.map(|(old, new)| Step::Moved { old, new }));
+        notes.erased |= done.erased;
         remains = !done.cancelled && (!done.left.is_empty() || !done.failed.is_empty());
         if done.cancelled {
             result = Err(COPYENGINE_E_USER_CANCELLED.into());
         }
-        *paths = done.left;
+        if let Job::Copy { paths, .. } | Job::Move { paths, .. } | Job::Delete { paths, .. } =
+            &mut job
+        {
+            *paths = done.left;
+        }
         failed = done.failed;
+        husks = done.husks;
     }
     let work = || -> Result<()> {
         let mut flags = match &job {
@@ -391,7 +410,14 @@ pub fn perform(hwnd: HWND, job: Job, ticket: usize) -> Done {
                         op.CopyItem(&item(file)?, &item(dir)?, None, None)?;
                     }
                 }
-                Job::Move { paths, dir } => op.MoveItems(&shell::items(paths)?, &item(dir)?)?,
+                Job::Move { paths, dir } => {
+                    if !paths.is_empty() {
+                        op.MoveItems(&shell::items(paths)?, &item(dir)?)?;
+                    }
+                    for (file, dir) in &failed {
+                        op.MoveItem(&item(file)?, &item(dir)?, None, None)?;
+                    }
+                }
                 Job::Delete { paths, .. } => op.DeleteItems(&shell::items(paths)?)?,
                 Job::Undo(_) => {}
             }
@@ -400,6 +426,10 @@ pub fn perform(hwnd: HWND, job: Job, ticket: usize) -> Done {
     };
     if remains {
         result = work();
+    }
+    // Folders emptied by both ways together. Inner ones come first.
+    for folder in &husks {
+        copy::erase_folder(folder);
     }
     // Also after a cancelled operation, because a part of it was done.
     let notes = notes.take();
@@ -464,6 +494,7 @@ fn take_back(hwnd: HWND, steps: &[Step]) -> Result<()> {
     let mut created = Vec::new();
     let mut moves = None;
     let mut trouble = None;
+    let quick = move_back(hwnd, steps)?;
     for step in steps {
         match step {
             Step::Created(new) => created.push(new.clone()),
@@ -471,6 +502,9 @@ fn take_back(hwnd: HWND, steps: &[Step]) -> Result<()> {
                 let Some(dir) = Path::new(old).parent() else {
                     continue;
                 };
+                if quick.contains(new) {
+                    continue;
+                }
                 let name = HSTRING::from(places::label(old));
                 if moves.is_none() {
                     moves = Some(shell::operation(hwnd, FOF_ALLOWUNDO | FOFX_ADDUNDORECORD)?);
@@ -507,6 +541,45 @@ fn take_back(hwnd: HWND, steps: &[Step]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+// Moves back whatever fits without questions and tells which files did.
+fn move_back(hwnd: HWND, steps: &[Step]) -> Result<HashSet<String>> {
+    let mut back = HashSet::new();
+    let mut dirs = Vec::new();
+    // Files from another drive, grouped by the folder they came from.
+    let mut far: Vec<(String, Vec<String>)> = Vec::new();
+    for step in steps {
+        let Step::Moved { old, new } = step else {
+            continue;
+        };
+        let Some(dir) = Path::new(old).parent().and_then(Path::to_str) else {
+            continue;
+        };
+        std::fs::create_dir_all(dir).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+        if copy::rename(new, old) {
+            dirs.extend(copy::parents(&[old.clone(), new.clone()]));
+            back.insert(new.clone());
+        } else if !exists(old) && places::label(old) == places::label(new) {
+            match far.iter_mut().find(|(other, _)| other == dir) {
+                Some((_, files)) => files.push(new.clone()),
+                None => far.push((dir.to_string(), vec![new.clone()])),
+            }
+        }
+    }
+    if !on_window_thread(hwnd) {
+        for (dir, files) in far {
+            let done = copy::relocate(hwnd, &files, &dir);
+            if done.cancelled {
+                return Err(COPYENGINE_E_USER_CANCELLED.into());
+            }
+            // Partly moved folders stay on the list, so Windows does the rest.
+            let whole = done.moved.into_iter().map(|(from, _)| from);
+            back.extend(whole.filter(|from| files.contains(from)));
+        }
+    }
+    copy::notify(dirs);
+    Ok(back)
 }
 
 // The Recycle Bin of a drive is a folder on it, so this is a plain rename.

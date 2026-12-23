@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-23 18:31 +0100 — Claude
+<!-- session-id: 2c469616-d5e8-4e61-b3d2-f4e2d505740d -->
+- Cel: Szybsze przenoszenie i usuwanie
+- Rezultat: Wersja 0.6.0. 1000 plików: przeniesienie 0,5-1 s, trwałe usunięcie 0,2-0,4 s. Kosz bez zmian na życzenie użytkownika. Instalator w Wydania, Pliki.exe zaktualizowany.
+- Zmiany: src/copy.rs, src/jobs.rs, src/smoke.rs, Cargo.toml, dokumentacja
+- Weryfikacja: check.ps1, testy okna moving, copying, operations, navigation i installing OK w release. Skan Defendera czysty.
+- Otwarte / następny krok: Instalacja i Win+E na prawdziwym koncie. Dyski USB i sieciowe obsługuje Windows, bez pomiaru.
+
 ## 2026-12-23 18:17 +0100 — Claude
 <!-- session-id: 88a70076-109f-4474-9c45-9705427baa47 -->
 - Cel: Szybkie kopiowanie małych plików oraz instalator z aktualizacjami i rolą domyślnego eksploratora

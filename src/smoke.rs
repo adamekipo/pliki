@@ -1069,6 +1069,215 @@ fn copying() -> Result<()> {
     Ok(())
 }
 
+// Moving and deleting without Windows. Nothing may get lost on the way.
+#[test]
+#[ignore = "wymaga EXPLORER_TEST_ROOT z test_workspace.ps1"]
+fn moving() -> Result<()> {
+    use crate::jobs::{Job, Step};
+    use std::{
+        fs,
+        os::windows::fs::{MetadataExt, OpenOptionsExt},
+        path::{Path, PathBuf},
+    };
+    let root = PathBuf::from(std::env::var("EXPLORER_TEST_ROOT").unwrap());
+    unsafe {
+        OleInitialize(None)?;
+    }
+    let none = HWND::default();
+    let text = |p: &Path| p.display().to_string();
+    let count = |p: &Path| fs::read_dir(p).unwrap().count();
+    let timed = |name: &str, job: Job| {
+        let start = Instant::now();
+        let done = jobs::perform(none, job, 0);
+        println!("   {name}: {:?} {:?}", start.elapsed(), done.result);
+        done
+    };
+    let (src, dst) = (root.join("Skąd"), root.join("Dokąd"));
+    fs::create_dir(&src).unwrap();
+    fs::create_dir(&dst).unwrap();
+    for i in 0..1000 {
+        fs::write(src.join(format!("{i}.txt")), format!("{i}")).unwrap();
+    }
+    fs::write(dst.join("7.txt"), "zajęte").unwrap();
+    let all: Vec<_> = (0..1000)
+        .map(|i| text(&src.join(format!("{i}.txt"))))
+        .collect();
+
+    // The same drive. The taken name is left for a question from Windows.
+    let done = crate::copy::relocate(none, &all, &text(&dst));
+    assert_eq!(done.left, [text(&src.join("7.txt"))]);
+    assert_eq!((done.moved.len(), count(&src), count(&dst)), (999, 1, 1000));
+    assert_eq!(fs::read(dst.join("7.txt")).unwrap(), "zajęte".as_bytes());
+    assert_eq!(fs::read(src.join("7.txt")).unwrap(), b"7");
+    fs::remove_file(dst.join("7.txt")).unwrap();
+    for (old, new) in done.moved {
+        fs::rename(new, old).unwrap();
+    }
+    let done = timed(
+        "przeniesienie 1000 plików",
+        Job::Move {
+            paths: all.clone(),
+            dir: text(&dst),
+        },
+    );
+    done.result?;
+    assert_eq!((count(&src), count(&dst)), (0, 1000));
+    let done = timed("cofnięcie", Job::Undo(done.record.unwrap()));
+    done.result?;
+    assert!(done.record.is_none());
+    assert_eq!((count(&src), count(&dst)), (1000, 0));
+    assert_eq!(fs::read(src.join("999.txt")).unwrap(), b"999");
+    println!("OK: przenoszenie na tym samym dysku i cofnięcie");
+
+    // Another drive.
+    let far = PathBuf::from(std::env::var("LOCALAPPDATA").unwrap())
+        .join(format!("pliki-test-{}", std::process::id()));
+    fs::create_dir(&far).unwrap();
+    let work = || {
+        fs::create_dir(src.join("pusty")).unwrap();
+        fs::write(src.join("1.txt:dodatek"), "strumień").unwrap();
+        let mut rights = fs::metadata(src.join("2.txt")).unwrap().permissions();
+        rights.set_readonly(true);
+        fs::set_permissions(src.join("2.txt"), rights).unwrap();
+        let born = fs::metadata(src.join("3.txt")).unwrap().creation_time();
+        let changed = fs::metadata(src.join("3.txt")).unwrap().last_write_time();
+        wait(50);
+        let done = timed(
+            "przeniesienie folderu na inny dysk",
+            Job::Move {
+                paths: vec![text(&src)],
+                dir: text(&far),
+            },
+        );
+        done.result.unwrap();
+        let new = far.join("Skąd");
+        assert!(!src.exists());
+        assert_eq!(count(&new), 1001);
+        for i in 0..1000 {
+            let path = new.join(format!("{i}.txt"));
+            assert_eq!(fs::read(path).unwrap(), format!("{i}").as_bytes());
+        }
+        let data = fs::metadata(new.join("3.txt")).unwrap();
+        assert_eq!(
+            (data.creation_time(), data.last_write_time()),
+            (born, changed)
+        );
+        assert!(
+            fs::metadata(new.join("2.txt"))
+                .unwrap()
+                .permissions()
+                .readonly()
+        );
+        assert_eq!(
+            fs::read(new.join("1.txt:dodatek")).unwrap(),
+            "strumień".as_bytes()
+        );
+        let record = done.record.unwrap();
+        assert!(matches!(&record.steps[..], [Step::Moved { .. }]));
+        timed("cofnięcie", Job::Undo(record)).result.unwrap();
+        assert!(!new.exists() && count(&src) == 1001);
+        println!("OK: inny dysk, daty, atrybuty i cofnięcie");
+
+        // A file that can be read but not deleted stays in one piece.
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(src.join("5.txt"))
+            .unwrap();
+        let done = crate::copy::relocate(none, &[text(&src)], &text(&far));
+        assert_eq!(done.failed, [(text(&src.join("5.txt")), text(&new))]);
+        assert_eq!(done.moved.len(), 999);
+        assert!(src.join("5.txt").exists() && !new.join("5.txt").exists());
+        // Its own copy of the empty folder waits for the rest.
+        assert_eq!((count(&src), count(&new)), (2, 1000));
+        std::mem::drop(lock);
+        fs::rename(src.join("5.txt"), root.join("5.txt")).unwrap();
+        for folder in &done.husks {
+            crate::copy::erase_folder(folder);
+        }
+        assert!(!src.exists());
+        println!("OK: zablokowany plik zostaje na miejscu");
+        fs::copy(root.join("5.txt"), new.join("5.txt")).unwrap();
+        crate::copy::relocate(none, &[text(&new)], &text(&root));
+        assert_eq!(count(&src), 1001);
+    };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+    if result.is_ok() {
+        fs::remove_dir(&far).unwrap();
+    } else {
+        println!("Zostawiono {}", far.display());
+        panic!("inny dysk");
+    }
+
+    // Deleting for good: never through a link, never something locked.
+    let safe = root.join("Bezpieczne");
+    fs::create_dir(&safe).unwrap();
+    fs::write(safe.join("ważne.txt"), "ważne").unwrap();
+    let linked = root.join("Z łączem");
+    fs::create_dir(&linked).unwrap();
+    fs::write(linked.join("a.txt"), "a").unwrap();
+    let link = linked.join("łącze");
+    let made = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .args([&link, &safe])
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(made.success() && link.join("ważne.txt").exists());
+    let done = crate::copy::destroy(none, &[text(&linked), text(&link)]);
+    assert_eq!(done.left, [text(&linked), text(&link)]);
+    assert!(!done.erased && linked.join("a.txt").exists());
+    let done = timed(
+        "usunięcie folderu z łączem przez Windows",
+        Job::Delete {
+            paths: vec![text(&linked)],
+            permanent: true,
+        },
+    );
+    done.result?;
+    assert!(!linked.exists() && safe.join("ważne.txt").exists());
+    println!("OK: usuwanie nie wchodzi w łącza");
+
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(safe.join("ważne.txt"))
+        .unwrap();
+    let done = crate::copy::destroy(none, &[text(&safe), text(&root.join("5.txt"))]);
+    assert_eq!(done.left, [text(&safe)]);
+    assert!(safe.join("ważne.txt").exists() && !root.join("5.txt").exists());
+    std::mem::drop(lock);
+    println!("OK: zablokowany folder zostaje dla Windows");
+
+    let done = timed(
+        "trwałe usunięcie 1000 plików luzem",
+        Job::Delete {
+            paths: all,
+            permanent: true,
+        },
+    );
+    done.result?;
+    assert!(done.record.unwrap().lost.unwrap().contains("na stałe"));
+    assert_eq!(count(&src), 1);
+    for i in 0..1000 {
+        fs::write(src.join(format!("{i}.txt")), "x").unwrap();
+    }
+    let done = timed(
+        "trwałe usunięcie folderu z 1000 plików",
+        Job::Delete {
+            paths: vec![text(&src)],
+            permanent: true,
+        },
+    );
+    done.result?;
+    assert!(!src.exists() && dst.exists());
+    println!("OK: trwałe usuwanie");
+    unsafe {
+        OleUninitialize();
+    }
+    Ok(())
+}
+
 // Installs into the workspace. The registry of the user stays untouched: this
 // process sees its own empty key in its place.
 #[test]
