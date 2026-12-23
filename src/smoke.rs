@@ -1069,6 +1069,113 @@ fn copying() -> Result<()> {
     Ok(())
 }
 
+// Parents of a deep folder stay in sight at the top of the tree.
+#[test]
+#[ignore = "wymaga EXPLORER_TEST_ROOT z test_workspace.ps1"]
+fn sticky() -> Result<()> {
+    use std::fs;
+    let root = std::env::var("EXPLORER_TEST_ROOT").unwrap();
+    unsafe {
+        OleInitialize(None)?;
+    }
+    let mut chain = vec![root.clone()];
+    for name in ["Klienci", "Zażółć", "Strona"] {
+        chain.push(format!(r"{}\{name}", chain.last().unwrap()));
+    }
+    let deep = chain.last().unwrap().clone();
+    for i in 0..60 {
+        fs::create_dir_all(format!(r"{deep}\Folder {i:02}")).unwrap();
+        fs::create_dir_all(format!(r"{}\Inny {i:02}", chain[1])).unwrap();
+    }
+    let hwnd = create(&deep)?;
+    let a = app().unwrap();
+    unsafe {
+        let _ = SetWindowPos(hwnd, None, 0, 0, 1000, 900, SWP_NOMOVE | SWP_NOZORDER);
+    }
+    pump_until("głęboki folder", || {
+        a.list.path() == deep && count(&a) == 60 && a.sidebar.expanded(&deep)
+    });
+    let last = format!(r"{deep}\Folder 59");
+    a.list.open(&last);
+    pump_until("ostatni podfolder", || a.list.path() == last);
+    let shown = || {
+        a.sidebar
+            .sticky_paths()
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+    let clear = || a.sidebar.caret_row().unwrap() >= a.sidebar.sticky_paths().len() as i32;
+    pump_until("przyklejone foldery", || shown().ends_with(&chain));
+    assert!(clear() && unsafe { IsWindowVisible(a.sidebar.strip()) }.as_bool());
+    println!("OK: rodzice głębokiego folderu na górze: {}", shown().len());
+
+    // One click on a parent opens it, and it does not hide under its parents.
+    let click = |path: &str| {
+        let rows = a.sidebar.sticky_paths();
+        let row = rows
+            .iter()
+            .position(|p| p.as_deref() == Some(path))
+            .unwrap();
+        let height = client(a.sidebar.strip()).bottom as usize / rows.len();
+        let y = (row * height + height / 2) as isize;
+        unsafe {
+            SendMessageW(
+                a.sidebar.strip(),
+                WM_LBUTTONDOWN,
+                None,
+                Some(LPARAM(y << 16 | 60)),
+            )
+        };
+    };
+    click(&chain[1]);
+    pump_until("rodzic", || a.list.path() == chain[1]);
+    wait(300);
+    assert_eq!(a.sidebar.selected().as_deref(), Some(chain[1].as_str()));
+    assert!(clear());
+    println!("OK: jeden klik otwiera folder nadrzędny");
+
+    // The keyboard never leaves the chosen folder under the pinned rows.
+    a.list.open(&last);
+    pump_until("znów ostatni", || a.list.path() == last);
+    wait(200);
+    let tree = a.sidebar.hwnd;
+    for _ in 0..70 {
+        unsafe { SendMessageW(tree, WM_KEYDOWN, Some(WPARAM(VK_UP.0 as usize)), None) };
+        assert!(clear(), "{:?}", a.sidebar.selected());
+    }
+    println!("OK: klawiatura nie chowa zaznaczenia");
+    unsafe { SendMessageW(tree, WM_VSCROLL, Some(WPARAM(SB_TOP.0 as usize)), None) };
+    pump_until("początek", || a.sidebar.sticky_paths().is_empty());
+    assert!(!unsafe { IsWindowVisible(a.sidebar.strip()) }.as_bool());
+    // Folders still being added must not pull the tree back.
+    wait(400);
+    assert!(a.sidebar.sticky_paths().is_empty());
+    println!("OK: na początku drzewa nic się nie przykleja");
+
+    // Folders arriving after the window got lower still lead to the open one.
+    a.sidebar.refresh(&last);
+    unsafe {
+        let _ = SetWindowPos(hwnd, None, 0, 0, 1000, 500, SWP_NOMOVE | SWP_NOZORDER);
+    }
+    wait(1500);
+    let row = a.sidebar.caret_row().unwrap();
+    assert!(clear() && row < client(tree).bottom / a.px(32), "{row}");
+    println!("OK: drzewo dochodzi do otwartego folderu");
+    std::mem::drop(a);
+    finish(hwnd);
+    // A start without a folder brings back the window closed last.
+    assert_eq!(start_path(None), last);
+    fs::remove_dir(&last).unwrap();
+    assert_eq!(start_path(None), RECENT);
+    places::closed(PC);
+    assert_eq!(start_path(None), PC);
+    places::forget();
+    assert_eq!(start_path(None), RECENT);
+    println!("OK: start w ostatnio zamkniętym folderze");
+    Ok(())
+}
+
 // The page of recent places, used with a mouse and a keyboard.
 #[test]
 #[ignore = "wymaga EXPLORER_TEST_ROOT z test_workspace.ps1"]
@@ -1165,6 +1272,39 @@ fn recents() -> Result<()> {
     key(VK_HOME);
     say(WM_LBUTTONDOWN, 0, middle(a.list.board_heading(0).unwrap()));
     println!("OK: zwijanie grupy");
+
+    // A frame from beside the name of one file to another one.
+    say(WM_VSCROLL, SB_BOTTOM.0 as usize, 0);
+    let spot = |i: i32, x: i32| {
+        let r = a.list.board_rect(i);
+        (((r.top + r.bottom) / 2) as isize) << 16 | (r.left + x) as isize
+    };
+    say(WM_LBUTTONDOWN, 1, spot(45, 400));
+    assert_eq!(chosen(), [targets[45].clone()]);
+    say(WM_MOUSEMOVE, 1, spot(48, 500));
+    assert_eq!(chosen(), targets[45..49]);
+    say(WM_MOUSEMOVE, 1, spot(47, 500));
+    assert_eq!(chosen(), targets[45..48]);
+    say(WM_LBUTTONUP, 0, spot(47, 500));
+    say(WM_MOUSEMOVE, 0, spot(50, 500));
+    assert_eq!(chosen(), targets[45..48]);
+    // Resting above the window scrolls the page and extends the frame.
+    let before = a.list.board_state().0;
+    say(WM_LBUTTONDOWN, 1, spot(49, 400));
+    say(WM_MOUSEMOVE, 1, (-50isize) << 16 | 500);
+    // Sent directly, since the real pointer would end the frame.
+    unsafe { KillTimer(Some(a.list.hwnd), list::FRAME_TIMER)? };
+    for _ in 0..200 {
+        say(WM_TIMER, list::FRAME_TIMER, 0);
+    }
+    assert_eq!(a.list.board_state().0, 0);
+    assert!(before > 0 && chosen().len() > 38, "{}", chosen().len());
+    say(WM_LBUTTONUP, 0, 0);
+    // Pressing the name itself does not start a frame.
+    say(WM_LBUTTONDOWN, 1, spot(13, 40));
+    say(WM_LBUTTONUP, 0, spot(13, 40));
+    assert_eq!(chosen(), [targets[13].clone()]);
+    println!("OK: zaznaczanie ramką i przewijanie nią");
 
     let count_rows = count(&a);
     a.list.refresh();

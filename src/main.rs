@@ -43,6 +43,8 @@ const TILES: usize = 106;
 const LESS: usize = 107;
 const MORE: usize = 108;
 const PIN: usize = 109;
+// 110 to 113 are the address, the tree, the list and the pinned folders.
+const CONSOLE: usize = 114;
 const MINIMIZE: usize = 120;
 const MAXIMIZE: usize = 121;
 const CLOSE: usize = 122;
@@ -50,12 +52,13 @@ const COPIED_TIMER: usize = 3;
 const OPEN_FILES: u32 = WM_APP + 7;
 const OPEN_PATH: u32 = WM_APP + 8;
 // Identifier, icon in Segoe MDL2 Assets, tooltip and accessible name.
-const BUTTONS: [(usize, &str, &str); 12] = [
+const BUTTONS: [(usize, &str, &str); 13] = [
     (BACK, "\u{e72b}", "Wstecz (Alt+←)"),
     (NEXT, "\u{e72a}", "Dalej (Alt+→)"),
     (UP, "\u{e74a}", "Folder wyżej (Alt+↑)"),
     (COPY, "\u{e8c8}", "Kopiuj ścieżkę"),
     (PIN, "\u{e734}", "Dodaj do ulubionych"),
+    (CONSOLE, "\u{e756}", "Otwórz tu PowerShell"),
     (DETAILS, "\u{e8fd}", "Szczegóły"),
     (TILES, "\u{eca5}", "Miniatury"),
     (LESS, "\u{e71f}", "Mniejsze miniatury"),
@@ -249,7 +252,8 @@ impl App {
                     | TVS_SHOWSELALWAYS
                     | TVS_FULLROWSELECT
                     | TVS_NOHSCROLL
-                    | TVS_TRACKSELECT,
+                    | TVS_TRACKSELECT
+                    | WS_CLIPSIBLINGS.0,
             )?;
             SendMessageW(tree, WM_SETFONT, Some(WPARAM(fonts.tree.0 as usize)), None);
             let sidebar = Sidebar::new(tree, dpi);
@@ -360,18 +364,18 @@ impl App {
             place(self.button(id), x, 0, px(46), px(32));
         }
         for (group, ids, width) in [
-            (a.view, [DETAILS, TILES], 38),
-            (a.size, [LESS, MORE], 34),
+            (a.view, &[DETAILS, TILES][..], 38),
+            (a.size, &[LESS, MORE], 34),
             (
                 RECT {
-                    left: a.address.right - px(74),
+                    left: a.address.right - px(108),
                     ..a.address
                 },
-                [COPY, PIN],
+                &[CONSOLE, COPY, PIN],
                 34,
             ),
         ] {
-            for (i, id) in ids.into_iter().enumerate() {
+            for (i, &id) in ids.iter().enumerate() {
                 let x = group.left + px(3 + width * i as i32);
                 place(self.button(id), x, group.top + px(3), px(width), px(28));
             }
@@ -380,7 +384,7 @@ impl App {
             self.edit,
             a.address.left + px(12),
             a.address.top + px(7),
-            a.address.right - a.address.left - px(92),
+            a.address.right - a.address.left - px(126),
             px(20),
         );
         place(
@@ -570,7 +574,7 @@ impl App {
                     let _ = EnableWindow(button, path != RECENT);
                 }
             }
-            for id in [PIN, COPY] {
+            for id in [PIN, COPY, CONSOLE] {
                 if let Ok(button) = GetDlgItem(Some(self.hwnd), id as i32) {
                     let enabled = std::path::Path::new(&path).is_absolute();
                     let _ = EnableWindow(button, enabled);
@@ -692,6 +696,7 @@ impl App {
             }
             BACK => self.list.travel(How::Back),
             NEXT => self.list.travel(How::Next),
+            CONSOLE => self.console(),
             UP => self.list.up(),
             COPY => {
                 self.address();
@@ -839,24 +844,25 @@ impl App {
                     send_path(window, target);
                     return;
                 }
-                let file = HSTRING::from(&path);
                 let parent = std::path::Path::new(&path).parent().unwrap();
-                let dir = HSTRING::from(parent.as_os_str());
-                let mut info = SHELLEXECUTEINFOW {
-                    cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-                    // Windows reports a failure in its own message.
-                    fMask: SEE_MASK_NOASYNC,
-                    hwnd: window,
-                    lpFile: PCWSTR(file.as_ptr()),
-                    lpDirectory: PCWSTR(dir.as_ptr()),
-                    nShow: SW_SHOWNORMAL.0,
-                    ..Default::default()
-                };
-                unsafe {
-                    let _ = ShellExecuteExW(&mut info);
-                }
+                launch(window, &path, &parent.to_string_lossy());
             });
         }
+    }
+    fn console(&self) {
+        let dir = self.list.path();
+        if !std::path::Path::new(&dir).is_absolute() {
+            return;
+        }
+        let window = self.hwnd.0 as usize;
+        std::thread::spawn(move || {
+            let _com = shell::Com::new();
+            // The full path, so that no file in the folder can take its place.
+            let system = places::known(&FOLDERID_System).unwrap_or_default();
+            let program = format!(r"{system}\WindowsPowerShell\v1.0\powershell.exe");
+            launch(HWND(window as *mut _), &program, &dir);
+        });
+        self.focus_list();
     }
     fn failed(&self, path: &str, error: std::io::Error) {
         self.address();
@@ -882,6 +888,23 @@ fn send_path(window: HWND, path: String) {
         if PostMessageW(Some(window), OPEN_PATH, WPARAM(0), LPARAM(path as isize)).is_err() {
             std::mem::drop(Box::from_raw(path));
         }
+    }
+}
+
+fn launch(window: HWND, file: &str, dir: &str) {
+    let (file, dir) = (HSTRING::from(file), HSTRING::from(dir));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        // Windows reports a failure in its own message.
+        fMask: SEE_MASK_NOASYNC,
+        hwnd: window,
+        lpFile: PCWSTR(file.as_ptr()),
+        lpDirectory: PCWSTR(dir.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe {
+        let _ = ShellExecuteExW(&mut info);
     }
 }
 
@@ -932,7 +955,15 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 } as isize);
             }
             WM_ERASEBKGND => return LRESULT(1),
+            WM_ENDSESSION if wp.0 != 0 => {
+                if let Some(app) = app() {
+                    places::closed(&app.list.path());
+                }
+            }
             WM_CLOSE => {
+                if let Some(app) = app() {
+                    places::closed(&app.list.path());
+                }
                 // Finish copying first. Its progress window stays visible.
                 if let Some(app) = app()
                     && app.jobs.busy()
@@ -1062,6 +1093,7 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         let mut hit = TVHITTESTINFO::default();
                         let _ = GetCursorPos(&mut hit.pt);
                         let _ = ScreenToClient(header.hwndFrom, &mut hit.pt);
+                        hit.pt.x += app.sidebar.shift();
                         SendMessageW(
                             header.hwndFrom,
                             TVM_HITTEST,
@@ -1164,7 +1196,8 @@ fn dispatch(msg: &MSG) {
 // Windows passes a drive as "C:\", where the last quote gets escaped.
 fn start_path(argument: Option<String>) -> String {
     let Some(mut path) = argument else {
-        return PC.into();
+        let last = places::last_closed();
+        return last.unwrap_or_else(|| RECENT.into());
     };
     if path.ends_with('"') {
         path.pop();
@@ -1179,7 +1212,6 @@ fn start_path(argument: Option<String>) -> String {
 #[test]
 fn start_path_understands_windows() {
     let start = |text: &str| start_path(Some(text.into()));
-    assert_eq!(start_path(None), PC);
     assert_eq!(start("C:\""), "C:\\");
     assert_eq!(start(r"C:\"), "C:\\");
     assert_eq!(start(r"C:\Windows\"), r"C:\Windows");

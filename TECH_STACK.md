@@ -4,7 +4,7 @@ Ostatnia aktualizacja: 2026-12-23
 
 ## Potwierdzony stack produktu
 
-- Rust 2024, Windows 10 x64 MSVC. Pakiet Cargo `explorer-rust` 0.7.0, profil release z thin LTO, kompilacja pod procesory z AVX2 (`target-cpu=x86-64-v3` w `.cargo/config.toml`). Zobacz `Cargo.toml`, `Cargo.lock`.
+- Rust 2024, Windows 10 x64 MSVC. Pakiet Cargo `explorer-rust` 0.8.0, profil release z thin LTO, kompilacja pod procesory z AVX2 (`target-cpu=x86-64-v3` w `.cargo/config.toml`). Zobacz `Cargo.toml`, `Cargo.lock`.
 - `src/menu.rs` obsługuje WM_CONTEXTMENU przez SetWindowSubclass, buduje menu Win32 i wywołuje operacje powłoki na żądanie. Opcjonalne programy 7-Zip `7zFM.exe` i `7zG.exe` wykryto w `C:\Program Files\7-Zip`. `src/sidebar.rs` używa TreeView, wątków Rust i kanału mpsc do wczytywania gałęzi.
 - Własne ulubione i historia w JSON przez serde_json, skróty Windows przez IShellLinkW. Obsługuje je `src/places.rs`.
 - Lista plików: `src/list.rs` to wirtualny Win32 ListView rysowany w całości przez aplikację, z pamięcią 64 ostatnich folderów. `src/disk.rs` czyta foldery przez FindFirstFileExW i sortuje. `src/work.rs` ma 4 wątki na miniatury, ikony programów i długości nagrań. `src/drop.rs` przyjmuje upuszczane pliki. `src/jobs.rs` wykonuje operacje na plikach przez IFileOperation w osobnym wątku i zapisuje kroki do cofnięcia (IFileOperationProgressSink). `src/copy.rs` kopiuje (CopyFileExW, 4 wątki), przenosi (MoveFileExW) i trwale usuwa pliki na dyskach lokalnych, resztę oddaje IFileOperation. `src/setup.rs` instaluje, aktualizuje i odinstalowuje program (rejestr HKCU, TaskDialog). Zmiany z innych programów zgłasza SHChangeNotifyRegister.

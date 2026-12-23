@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-23 19:57 +0100 — Claude
+<!-- session-id: 75fbc531-d371-4ee6-b02e-cce662785bc8 -->
+- Cel: Ramka w Ostatnich, przycisk PowerShell, foldery nadrzędne na górze drzewa, start w ostatnio zamkniętym oknie
+- Rezultat: Wersja 0.8.0 gotowa i zainstalowana na koncie użytkownika. Naprawiono też cofanie przewiniętego drzewa podczas doczytywania dużych folderów.
+- Zmiany: src/sidebar/sticky.rs, src/sidebar.rs, src/list/board.rs, src/main.rs, src/places.rs, src/smoke.rs, dokumentacja
+- Weryfikacja: check.ps1 kod 0, testy okna navigation, operations, copying, moving, recents, sticky, installing przeszły, zrzuty obejrzane, Defender bez zagrożeń, update.ps1 kod 0 i wersja 0.8.0
+- Otwarte / następny krok: Ramka i drzewo niesprawdzone fizyczną myszą, skalowanie inne niż 100%, dyski sieciowe i USB
+
 ## 2026-12-23 18:46 +0100 — Claude
 <!-- session-id: 59276e4f-3605-465f-afa7-86db63d6e0ed -->
 - Cel: Ostatnie jak w Windows

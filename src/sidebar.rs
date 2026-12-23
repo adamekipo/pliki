@@ -3,8 +3,9 @@ use crate::{
     places,
     theme::{self, Fonts},
 };
+mod sticky;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     env, fs,
     os::windows::fs::MetadataExt,
@@ -60,6 +61,18 @@ pub struct Sidebar {
     requested: RefCell<HashSet<isize>>,
     sender: mpsc::Sender<Contents>,
     receiver: mpsc::Receiver<Contents>,
+    strip: sticky::Strip,
+    icon_space: i32,
+    // Stay with the open folder, until the user scrolls away from it.
+    follow: Cell<bool>,
+}
+
+// What drawing a row needs besides the item itself.
+struct Look {
+    left: i32,
+    hot: bool,
+    focus: bool,
+    arrow: bool,
 }
 
 struct Contents {
@@ -101,6 +114,7 @@ impl Sidebar {
             // Icons are drawn by hand. The empty list only reserves their space.
             let space = ImageList_Create(16 * scale / 96, 16 * scale / 96, ILC_COLOR32, 1, 1);
             send(hwnd, TVM_SETIMAGELIST, 0, space.0);
+            send(hwnd, TVM_SETINDENT, (14 * scale / 96) as usize, 0);
             send(
                 hwnd,
                 TVM_SETEXTENDEDSTYLE,
@@ -121,9 +135,18 @@ impl Sidebar {
                 requested: RefCell::default(),
                 sender,
                 receiver,
+                strip: sticky::Strip::new(hwnd),
+                icon_space: 0,
+                follow: Cell::new(true),
             };
             bar.fav = bar.add(TVI_ROOT, "Ulubione", String::new());
             bar.add(TVI_ROOT, RECENT, RECENT.into());
+            // Where the control puts the text of an item at the first level.
+            // TVM_GETITEMRECT receives the item in the rectangle itself.
+            let mut text = RECT::default();
+            (&raw mut text).cast::<isize>().write_unaligned(bar.fav.0);
+            send(hwnd, TVM_GETITEMRECT, 1, &raw mut text as isize);
+            bar.icon_space = text.left - send(hwnd, TVM_GETINDENT, 0, 0) as i32 + 4 * scale / 96;
             let shortcuts = bar.add(TVI_ROOT, "Foldery", String::new());
             for (name, id) in [
                 ("Pulpit", FOLDERID_Desktop),
@@ -166,8 +189,28 @@ impl Sidebar {
         if draw.dwDrawStage != CDDS_ITEMPREPAINT || draw.rc.bottom <= draw.rc.top {
             return CDRF_DODEFAULT;
         }
-        let px = |n: i32| n * dpi / 96;
         let id = draw.dwItemSpec as isize;
+        let has = |flag: NMCUSTOMDRAW_DRAW_STATE_FLAGS| draw.uItemState.0 & flag.0 != 0;
+        let look = Look {
+            left: self.text_left(id) - self.shift(),
+            hot: has(CDIS_HOT),
+            focus: has(CDIS_FOCUS),
+            arrow: true,
+        };
+        self.row(draw.hdc, draw.rc, id, look, fonts, dpi);
+        CDRF_SKIPDEFAULT
+    }
+    fn text_left(&self, id: isize) -> i32 {
+        let level = std::iter::successors(Some(id), |id| {
+            let parent = send(self.hwnd, TVM_GETNEXTITEM, TVGN_PARENT as usize, *id);
+            (parent != 0).then_some(parent)
+        });
+        let indent = send(self.hwnd, TVM_GETINDENT, 0, 0) as i32;
+        // The arrow takes one level, the icon with its margin the rest.
+        level.count() as i32 * indent + self.icon_space
+    }
+    fn row(&self, dc: HDC, rc: RECT, id: isize, look: Look, fonts: &Fonts, dpi: i32) {
+        let px = |n: i32| n * dpi / 96;
         let parent = send(self.hwnd, TVM_GETNEXTITEM, TVGN_PARENT as usize, id);
         let mut buffer = [0u16; 300];
         let mut item = TVITEMW {
@@ -179,26 +222,18 @@ impl Sidebar {
             ..Default::default()
         };
         send(self.hwnd, TVM_GETITEMW, 0, &mut item as *mut _ as isize);
-        // TVM_GETITEMRECT receives the item handle in the rectangle itself.
-        let mut text = RECT::default();
-        unsafe {
-            (&mut text as *mut RECT).cast::<isize>().write_unaligned(id);
-        }
-        send(self.hwnd, TVM_GETITEMRECT, 1, &mut text as *mut _ as isize);
         let selected = item.state.0 & TVIS_SELECTED.0 != 0;
-        let has = |flag: NMCUSTOMDRAW_DRAW_STATE_FLAGS| draw.uItemState.0 & flag.0 != 0;
-        let dc = draw.hdc;
-        theme::fill(dc, &draw.rc, theme::FROST);
-        let row = theme::inset(draw.rc, px(8), px(1));
+        theme::fill(dc, &rc, theme::FROST);
+        let row = theme::inset(rc, px(8), px(1));
         if selected {
             theme::shape(dc, &row, px(7), theme::PAPER, theme::FROST);
-            if has(CDIS_FOCUS) {
+            if look.focus {
                 let ring = theme::inset(row, px(2), px(2));
                 theme::shape(dc, &ring, px(5), theme::ACCENT, theme::PAPER);
                 let inner = theme::inset(ring, px(1), px(1));
                 theme::shape(dc, &inner, px(4), theme::PAPER, theme::ACCENT);
             }
-        } else if has(CDIS_HOT) {
+        } else if look.hot {
             theme::shape(dc, &row, px(7), theme::HOVER, theme::FROST);
         }
         let quiet = if selected {
@@ -206,13 +241,13 @@ impl Sidebar {
         } else {
             theme::MUTED
         };
-        let icon_left = text.left - px(23);
+        let icon_left = look.left - px(23);
         let column = |left: i32, width: i32| RECT {
             left,
             right: left + width,
-            ..draw.rc
+            ..rc
         };
-        if item.cChildren.0 > 0 {
+        if look.arrow && item.cChildren.0 > 0 {
             let open = item.state.0 & TVIS_EXPANDED.0 != 0;
             let arrow = if open { "\u{e70d}" } else { "\u{e76c}" };
             let area = column(icon_left - px(19), px(18));
@@ -241,7 +276,7 @@ impl Sidebar {
         if icon.is_empty() {
             let back = if selected {
                 theme::PAPER
-            } else if has(CDIS_HOT) {
+            } else if look.hot {
                 theme::HOVER
             } else {
                 theme::FROST
@@ -255,9 +290,9 @@ impl Sidebar {
             dc,
             &String::from_utf16_lossy(&buffer[..end]),
             &RECT {
-                left: text.left + px(4),
+                left: look.left + px(4),
                 right: row.right - px(6),
-                ..draw.rc
+                ..rc
             },
             if root { fonts.group } else { fonts.tree },
             if selected {
@@ -267,7 +302,6 @@ impl Sidebar {
             },
             DT_LEFT,
         );
-        CDRF_SKIPDEFAULT
     }
 
     fn insert(&self, parent: HTREEITEM, name: &str, expandable: bool) -> HTREEITEM {
@@ -368,6 +402,9 @@ impl Sidebar {
                 continue;
             }
             let parent = HTREEITEM(id);
+            let current = send(self.hwnd, TVM_GETNEXTITEM, TVGN_CARET as usize, 0);
+            let first = send(self.hwnd, TVM_GETNEXTITEM, TVGN_FIRSTVISIBLE as usize, 0);
+            let follow = current != 0 && self.follow.get();
             send(self.hwnd, WM_SETREDRAW, 0, 0);
             // Insert a bounded number per turn so input and paints can run
             // between batches, even for thousands of sibling directories.
@@ -386,13 +423,16 @@ impl Sidebar {
                 ..Default::default()
             };
             send(self.hwnd, TVM_SETITEMW, 0, &item as *const _ as isize);
-            let current = send(self.hwnd, TVM_GETNEXTITEM, TVGN_CARET as usize, 0);
             if has_children && current == id {
                 send(self.hwnd, TVM_EXPAND, TVE_EXPAND.0 as usize, id);
             }
             send(self.hwnd, WM_SETREDRAW, 1, 0);
-            if current != 0 {
+            if follow {
                 send(self.hwnd, TVM_ENSUREVISIBLE, 0, current);
+                self.uncover(current);
+            } else if first != 0 {
+                // The user has scrolled elsewhere, so nothing may move.
+                send(self.hwnd, TVM_SELECTITEM, TVGN_FIRSTVISIBLE as usize, first);
             }
             unsafe {
                 let _ = InvalidateRect(Some(self.hwnd), None, true);
@@ -452,7 +492,9 @@ impl Sidebar {
             .any(|(_, p)| places::same(p, path))
     }
     pub fn selected(&self) -> Option<String> {
-        let id = send(self.hwnd, TVM_GETNEXTITEM, TVGN_CARET as usize, 0);
+        self.path_of(send(self.hwnd, TVM_GETNEXTITEM, TVGN_CARET as usize, 0))
+    }
+    fn path_of(&self, id: isize) -> Option<String> {
         if let Some(path) = self.locations.borrow().get(&id) {
             return Some(path.clone());
         }
@@ -482,6 +524,7 @@ impl Sidebar {
         }
     }
     pub fn mark(&self, path: &str) {
+        self.follow.set(true);
         let location = Path::new(path);
         if location.is_absolute() {
             let mut chain = location.ancestors().collect::<Vec<_>>();
@@ -499,6 +542,7 @@ impl Sidebar {
             send(self.hwnd, TVM_SELECTITEM, TVGN_CARET as usize, parent.0);
             send(self.hwnd, TVM_ENSUREVISIBLE, 0, parent.0);
             send(self.hwnd, WM_SETREDRAW, 1, 0);
+            self.uncover(parent.0);
             unsafe {
                 let _ = InvalidateRect(Some(self.hwnd), None, false);
             }

@@ -2,9 +2,11 @@
 
 Uruchom `Pliki.exe`. Kliknij dysk po lewej i dwukrotnie kliknij folder na liście. Wróć przyciskiem ↑, przez Alt+↑ lub Backspace. F6 przenosi do drzewa, w którym działają strzałki i Enter. Ctrl+L zaznacza ścieżkę. Możesz ją skopiować lub wpisać inną i zatwierdzić Enterem.
 
-Drzewo po lewej rozwija ścieżkę od dysku do aktualnego folderu, zaznacza go i wczytuje jego podfoldery w tle. Kliknięcie strzałki przy folderze rozwija gałąź bez zmiany katalogu. F5 na liście odświeża widok i drzewo, np. po zmianach w innym programie.
+Drzewo po lewej rozwija ścieżkę od dysku do aktualnego folderu, zaznacza go i wczytuje jego podfoldery w tle. Kliknięcie strzałki przy folderze rozwija gałąź bez zmiany katalogu. F5 na liście odświeża widok i drzewo, np. po zmianach w innym programie. Po przewinięciu w głąb foldery nadrzędne zostają na górze drzewa, a kliknięcie otwiera wybrany z nich.
 
-Gwiazdka w polu adresu dodaje bieżący folder do „Ulubionych”, a wypełniona usuwa go z listy. Ikona obok kopiuje ścieżkę i na chwilę pokazuje ptaszek. Po najechaniu na przycisk pojawia się jego opis. Zwykłe skróty systemowe są w sekcji „Foldery”.
+Uruchomienie bez wskazanego folderu, np. przez Win+E, otwiera folder ostatnio zamkniętego okna, a gdy go nie ma, „Ostatnie”.
+
+Gwiazdka w polu adresu dodaje bieżący folder do „Ulubionych”, a wypełniona usuwa go z listy. Ikona obok kopiuje ścieżkę i na chwilę pokazuje ptaszek, a ikona konsoli otwiera PowerShell w bieżącym folderze. Po najechaniu na przycisk pojawia się jego opis. Zwykłe skróty systemowe są w sekcji „Foldery”.
 
 „Ostatnie” pokazują do 50 różnych plików i folderów, od najnowszego. Dwuklik lub Enter otwiera pozycję, F5 odświeża listę. Aplikacja łączy historię odwiedzonych folderów i plików otwartych z tej listy z dostępnymi skrótami z katalogu Recent systemu Windows. Uwzględnia późniejsze modyfikacje znanych plików. Programy, które nie zgłaszają plików Windows, mogą nie trafić do historii. Dane aplikacji są w `%LOCALAPPDATA%\ExplorerRust\favorites.json` oraz `visits.json`.
 
@@ -59,6 +61,7 @@ Testy są w `src/smoke.rs`. Skrypt tworzy dane, uruchamia podane testy równoleg
 - `operations` sprawdza kopiowanie, przenoszenie, usuwanie, zmianę nazwy i ich cofanie, także na innym dysku. Skrypt usuwa potem z Kosza pliki testu. Działa w osobnej stacji okien, więc nie rusza schowka użytkownika.
 - `copying` sprawdza własne kopiowanie: zawartość, atrybuty, długie ścieżki, zajęte nazwy i zablokowane pliki.
 - `moving` sprawdza przenoszenie na tym samym i innym dysku, cofanie, trwałe usuwanie, łącza i zablokowane pliki. Na czas testu tworzy folder `pliki-test-*` w `%LOCALAPPDATA%`.
-- `recents` sprawdza stronę Ostatnie: grupy, mysz, klawisze, przewijanie, zwijanie i powrót do zwykłej listy.
+- `recents` sprawdza stronę Ostatnie: grupy, mysz, klawisze, przewijanie, zwijanie, ramkę i powrót do zwykłej listy.
+- `sticky` sprawdza przyklejone foldery nadrzędne w drzewie i start w ostatnio zamkniętym folderze.
 - `installing` sprawdza instalację, aktualizację, skojarzenia i odinstalowanie w katalogu testowym i na podstawionym kluczu rejestru. Nie zmienia ustawień użytkownika.
 - `visible`, `speed` i `thumbnails` to pomiary. Uruchamiaj je pojedynczo, bo równoległe zakłócają wyniki. `visible` podaje, po ilu milisekundach zmieniał się obraz okna.

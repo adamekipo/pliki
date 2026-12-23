@@ -9,7 +9,7 @@ use std::{
         mpsc::{Sender, channel},
     },
     thread::JoinHandle,
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 use windows::{
     Win32::{Storage::FileSystem::GetLogicalDrives, System::Com::*, UI::Shell::*},
@@ -107,10 +107,31 @@ fn save(name: &str, data: &[u8]) -> io::Result<()> {
 }
 
 pub fn forget() {
-    for name in ["favorites.json", "visits.json", "history.json"] {
+    for name in ["favorites.json", "visits.json", "history.json", "last.json"] {
         let _ = fs::remove_file(storage().join(name));
     }
     let _ = fs::remove_dir(storage());
+}
+
+// What the window closed last was showing.
+pub fn closed(path: &str) {
+    if let Ok(bytes) = serde_json::to_vec(path)
+        && !path.is_empty()
+    {
+        let _ = save("last.json", &bytes);
+    }
+}
+pub fn last_closed() -> Option<String> {
+    let path: String = serde_json::from_slice(&load("last.json")).ok()?;
+    if !Path::new(&path).is_absolute() {
+        return Some(path);
+    }
+    // A sleeping network drive must not hold up the start.
+    let (sender, answer) = channel();
+    let folder = path.clone();
+    std::thread::spawn(move || sender.send(Path::new(&folder).is_dir()));
+    let there = answer.recv_timeout(Duration::from_millis(500));
+    there.unwrap_or(false).then_some(path)
 }
 
 pub fn favorites() -> Vec<String> {

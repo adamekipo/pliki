@@ -8,6 +8,8 @@ use crate::{
     work::{Found, Key, Need, Picture, Pool},
 };
 mod board;
+#[cfg(test)]
+pub use board::FRAME_TIMER;
 use board::Spot;
 use std::{
     cell::{Cell, RefCell},
@@ -231,6 +233,8 @@ pub struct List {
     closed: Cell<[bool; 2]>,
     offset: Cell<i32>,
     press: Cell<Option<(POINT, i32, bool)>>,
+    frame: Cell<Option<board::Frame>>,
+    kept: RefCell<HashSet<i32>>,
 }
 
 impl List {
@@ -330,6 +334,8 @@ impl List {
             closed: Cell::default(),
             offset: Cell::new(0),
             press: Cell::new(None),
+            frame: Cell::new(None),
+            kept: RefCell::default(),
         };
         // An empty image list reserves the row height and the icon space.
         list.space(LVSIL_SMALL, list.px(24), list.px(ROW));
@@ -686,6 +692,7 @@ impl List {
         self.pool.forget();
         self.asked.borrow_mut().clear();
         self.wanted.take();
+        self.end_frame();
         self.hover.set(-1);
         self.remember(path, files.clone());
         let child = files.iter().position(|f| f.folder && self.full(f) == old);
@@ -717,6 +724,7 @@ impl List {
             return;
         }
         if **self.files.borrow() != *files {
+            self.end_frame();
             let chosen: HashSet<_> = self.selected().into_iter().map(|(p, _)| p).collect();
             let focused = self.at(self.next_item(-1, LVNI_FOCUSED));
             let focused = focused.map(|f| self.full(&f));
