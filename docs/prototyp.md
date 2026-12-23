@@ -10,6 +10,8 @@ Gwiazdka w polu adresu dodaje bieżący folder do „Ulubionych”, a wypełnion
 
 „Ostatnie” pokazują do 50 różnych plików i folderów, od najnowszego. Dwuklik lub Enter otwiera pozycję, F5 odświeża listę. Aplikacja łączy historię odwiedzonych folderów i plików otwartych z tej listy z dostępnymi skrótami z katalogu Recent systemu Windows. Uwzględnia późniejsze modyfikacje znanych plików. Programy, które nie zgłaszają plików Windows, mogą nie trafić do historii. Dane aplikacji są w `%LOCALAPPDATA%\ExplorerRust\favorites.json` oraz `visits.json`.
 
+Pozycję z „Ostatnich” ukryjesz z menu pod prawym przyciskiem. Plik zostaje na dysku. Prawy przycisk na pustym miejscu przywraca ukryte.
+
 Widok „Szczegóły” pokazuje kolumnę „Długość” w folderach z nagraniami. Dostępność czasu trwania zależy od obsługi formatu przez Windows. Rozmiar miniatur zmienisz ikonami lupy.
 
 Okno przesuniesz za pasek z nazwą folderu. Podwójne kliknięcie tego paska maksymalizuje okno.

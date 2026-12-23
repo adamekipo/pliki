@@ -33,6 +33,8 @@ const ZIP_ADD: usize = 12;
 pub(crate) const COPY_PATH: usize = 13;
 const UNDO: usize = 14;
 const SELECT_ALL: usize = 15;
+pub(crate) const HIDE: usize = 20;
+pub(crate) const SHOW_HIDDEN: usize = 21;
 
 fn zip_dir() -> Option<&'static Path> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -261,8 +263,16 @@ pub(crate) fn execute(app: &App, id: usize) -> Result<()> {
         PASTE if real => paste(app, dir)?,
         UNDO => undo(app),
         CREATE if real => create(app, &dir)?,
+        SHOW_HIDDEN => {
+            places::show_hidden().map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+            list.refresh();
+        }
         _ if paths.is_empty() => {}
         OPEN => app.open_files(),
+        HIDE => {
+            places::hide(&paths).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+            list.refresh();
+        }
         COPY => {
             verb(s!("copy"))?;
             list.mark_cut(Vec::new());
@@ -355,6 +365,17 @@ pub fn open(app: &App, lp: LPARAM) {
     }
 }
 
+fn menu_point(app: &App, lp: LPARAM) -> POINT {
+    if lp.0 == -1 {
+        app.list.anchor()
+    } else {
+        POINT {
+            x: lp.0 as i16 as i32,
+            y: (lp.0 >> 16) as i16 as i32,
+        }
+    }
+}
+
 fn popup(app: &App, lp: LPARAM) -> Result<()> {
     let dir = app.list.path();
     let real = Path::new(&dir).is_absolute();
@@ -366,17 +387,18 @@ fn popup(app: &App, lp: LPARAM) -> Result<()> {
             return Ok(());
         }
     }
+    let recent = dir == crate::RECENT;
     if chosen.is_empty() && !real {
+        let hidden = if recent { places::hidden().len() } else { 0 };
+        if hidden > 0 {
+            let menu = Popup(unsafe { CreatePopupMenu()? });
+            menu.line(SHOW_HIDDEN, &format!("Przywróć ukryte ({hidden})"))?;
+            let id = track(menu.0, menu_point(app, lp), app.hwnd);
+            execute(app, id)?;
+        }
         return Ok(());
     }
-    let point = if lp.0 == -1 {
-        app.list.anchor()
-    } else {
-        POINT {
-            x: lp.0 as i16 as i32,
-            y: (lp.0 >> 16) as i16 as i32,
-        }
-    };
+    let point = menu_point(app, lp);
     if crate::key_down(VK_SHIFT) {
         let paths: Vec<_> = chosen.into_iter().map(|(p, _)| p).collect();
         return system(app, point, &paths, &dir);
@@ -387,6 +409,10 @@ fn popup(app: &App, lp: LPARAM) -> Result<()> {
         real,
         app.jobs.label(),
     )?;
+    if recent {
+        menu.line(0, "")?;
+        menu.line(HIDE, "Ukryj z Ostatnich")?;
+    }
     let id = track(menu.0, point, app.hwnd);
     if id != 0 && dir == app.list.path() {
         execute(app, id)?;

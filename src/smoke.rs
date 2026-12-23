@@ -1177,6 +1177,8 @@ fn sticky() -> Result<()> {
     Ok(())
 }
 
+mod hide;
+
 // The page of recent places, used with a mouse and a keyboard.
 #[test]
 #[ignore = "wymaga EXPLORER_TEST_ROOT z test_workspace.ps1"]

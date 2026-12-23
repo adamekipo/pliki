@@ -16,6 +16,22 @@ use windows::{
     core::{GUID, HSTRING, Interface},
 };
 
+// Items the user does not want to see on the page of recent ones.
+const HIDDEN: &str = "hidden.json";
+pub fn hidden() -> Vec<String> {
+    serde_json::from_slice(&load(HIDDEN)).unwrap_or_default()
+}
+pub fn hide(paths: &[String]) -> io::Result<()> {
+    let mut all = hidden();
+    all.extend(paths.iter().map(|path| plain(path)));
+    all.sort();
+    all.dedup();
+    save(HIDDEN, &serde_json::to_vec(&all)?)
+}
+pub fn show_hidden() -> io::Result<()> {
+    save(HIDDEN, b"[]")
+}
+
 // How many places and files the page of recent ones shows.
 const FOLDERS: usize = 12;
 const FILES: usize = 50;
@@ -107,6 +123,7 @@ fn save(name: &str, data: &[u8]) -> io::Result<()> {
 }
 
 pub fn forget() {
+    let _ = fs::remove_file(storage().join(HIDDEN));
     for name in ["favorites.json", "visits.json", "history.json", "last.json"] {
         let _ = fs::remove_file(storage().join(name));
     }
@@ -355,9 +372,12 @@ pub fn recent() -> Vec<Row> {
             }
         }
     }
+    let hidden = hidden();
+    let secret = |path: &str| hidden.contains(&plain(path));
+    all.retain(|u| !secret(&u.path));
     let pinned = favorites();
     let mut rows: Vec<_> = pinned.iter().filter_map(|p| row(p, 0, true)).collect();
-    rows.retain(|r| r.folder);
+    rows.retain(|r| r.folder && !secret(&r.path));
     let known = |path: &str| pinned.iter().any(|p| same(p, path));
     let (mut folders, mut files): (Vec<_>, Vec<_>) = all
         .iter()
