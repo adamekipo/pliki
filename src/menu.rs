@@ -35,6 +35,8 @@ const ZIP_ADD: usize = 12;
 pub(crate) const COPY_PATH: usize = 13;
 const UNDO: usize = 14;
 const SELECT_ALL: usize = 15;
+pub(crate) const WEIGH: usize = 25;
+// Room for the numbers of other commands.
 pub(crate) const HIDE: usize = 20;
 pub(crate) const SHOW_HIDDEN: usize = 21;
 
@@ -84,6 +86,9 @@ impl Popup {
                     menu.line(RENAME, "Zmień nazwę\tF2")?;
                 }
             }
+            if real && (directory || count > 1) {
+                menu.line(WEIGH, "Policz rozmiary folderów\tCtrl+Shift+S")?;
+            }
             if real && zip_dir().is_some() {
                 let sub = Self(unsafe { CreatePopupMenu()? });
                 if count == 1 {
@@ -115,6 +120,7 @@ impl Popup {
             }
         } else {
             menu.line(CREATE, "Nowy folder\tCtrl+Shift+N")?;
+            menu.line(WEIGH, "Policz rozmiary folderów\tCtrl+Shift+S")?;
             menu.line(PASTE, "Wklej\tCtrl+V")?;
             if let Some(undo) = undo {
                 menu.line(UNDO, &format!("Cofnij {undo}\tCtrl+Z"))?;
@@ -232,6 +238,21 @@ fn create(app: &App, dir: &str) -> Result<()> {
     Ok(())
 }
 
+// The chosen folders, or all of them, which then get sorted by size.
+fn weigh(app: &App, dir: String) {
+    let chosen = app.list.selected();
+    let (paths, sort) = if chosen.is_empty() {
+        (app.list.folders(), Some(dir))
+    } else {
+        let folders = chosen.into_iter().filter(|(_, folder)| *folder);
+        (folders.map(|(path, _)| path).collect(), None)
+    };
+    if !paths.is_empty() {
+        crate::sizes::start(app.hwnd, paths, sort);
+        app.list.repaint();
+    }
+}
+
 fn archive(paths: &[String], add: bool) -> Result<()> {
     let Some(dir) = zip_dir() else { return Ok(()) };
     let path = &paths[0];
@@ -266,6 +287,7 @@ pub(crate) fn execute(app: &App, id: usize) -> Result<()> {
         }
         COPY_PATH if paths.is_empty() => app.action(crate::COPY)?,
         PASTE if real => paste(app, dir)?,
+        WEIGH if real => weigh(app, dir),
         UNDO => undo(app),
         CREATE if real => create(app, &dir)?,
         SHOW_HIDDEN => {
@@ -371,6 +393,7 @@ pub fn shortcut(app: &App, key: VIRTUAL_KEY, ctrl: bool, shift: bool, alt: bool)
         VK_Z if ctrl => UNDO,
         VK_A if ctrl => SELECT_ALL,
         VK_N if ctrl && shift => CREATE,
+        VK_S if ctrl && shift => WEIGH,
         VK_DELETE if shift => ERASE,
         VK_DELETE => RECYCLE,
         VK_F2 => RENAME,

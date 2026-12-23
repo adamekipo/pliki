@@ -28,6 +28,8 @@ Skróty na liście: Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, Ctrl+Shift+N (nowy folder), 
 
 Operacje na plikach są rzeczywiste. „Usuń na stałe” prosi o potwierdzenie i pomija Kosz. Shift+Delete również pomija Kosz.
 
+„Policz rozmiary folderów” (Ctrl+Shift+S) liczy zaznaczone foldery, a bez zaznaczenia wszystkie i układa je od największego. Wynik zostaje do F5 albo zamknięcia programu. Znak „>” oznacza, że części folderu nie dało się odczytać.
+
 ## Nawigacja
 
 Na Windows 10 x64 wybieram dysk z listy wykrytych dysków, otwieram folder i wracam do katalogu nadrzędnego. Po powrocie poprzednio otwarty folder jest zaznaczony. Sprawdź ten przebieg myszą i klawiaturą.

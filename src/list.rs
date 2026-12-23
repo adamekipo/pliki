@@ -3,7 +3,7 @@
 use crate::{
     app, client,
     disk::{self, Entry, PC, RECENT, Sort},
-    menu, shell,
+    menu, shell, sizes,
     theme::{self, Fonts},
     work::{Found, Key, Need, Picture, Pool},
 };
@@ -407,11 +407,7 @@ impl List {
         self.files.borrow().iter().map(|f| f.name.clone()).collect()
     }
     fn full(&self, entry: &Entry) -> String {
-        if let Some(path) = &entry.target {
-            return path.clone();
-        }
-        let dir = self.path.borrow();
-        format!(r"{}\{}", dir.trim_end_matches('\\'), entry.name)
+        join(&self.path.borrow(), entry)
     }
     fn at(&self, index: i32) -> Option<Entry> {
         self.files.borrow().get(index as usize).cloned()
@@ -640,6 +636,7 @@ impl List {
                 None
             }
             Answer::Files(id, path, how, files) => {
+                let files = files.map(|files| self.weigh(&path, files));
                 let update = how == How::Refresh || self.shown.get() == id;
                 if id != self.travel.get() || update && path != *self.path.borrow() {
                     return Some(None);
@@ -909,6 +906,23 @@ impl List {
         }
         self.fit();
     }
+    fn weigh(&self, path: &str, mut files: Vec<Entry>) -> Vec<Entry> {
+        let (by, down) = self.sort_of(path);
+        if absolute(path) && sizes::weigh(path, &mut files) && by == Sort::Size {
+            disk::sort(&mut files, by, down);
+        }
+        files
+    }
+    pub fn largest_first(&self, path: &str) {
+        let order = (Sort::Size, true);
+        self.sorts.borrow_mut().insert(path.into(), order);
+        self.set_columns();
+    }
+    pub fn folders(&self) -> Vec<String> {
+        let files = self.files.borrow();
+        let folders = files.iter().filter(|file| file.folder);
+        folders.map(|file| self.full(file)).collect()
+    }
     fn sort(&self, index: i32) {
         let path = self.path();
         let column = self.columns.borrow().get(index as usize).copied();
@@ -1009,6 +1023,7 @@ impl List {
             Kind => kind(entry).1,
             Size if *self.path.borrow() == PC && entry.size > 0 => disk::gigabytes(entry.size),
             Size if !entry.folder => disk::kilobytes(entry.size),
+            Size if entry.folder => sizes::text(&self.full(entry)).unwrap_or_default(),
             Free if entry.size > 0 => disk::gigabytes(entry.free),
             Place => {
                 let path = entry.target.as_deref().unwrap_or_default();
@@ -1439,6 +1454,13 @@ impl Drop for List {
             }
         }
     }
+}
+
+pub fn join(folder: &str, entry: &Entry) -> String {
+    if let Some(path) = &entry.target {
+        return path.clone();
+    }
+    format!(r"{}\{}", folder.trim_end_matches('\\'), entry.name)
 }
 
 fn sort_by(column: Column) -> Option<Sort> {

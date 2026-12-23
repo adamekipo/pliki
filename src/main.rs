@@ -11,6 +11,7 @@ mod places;
 mod setup;
 mod shell;
 mod sidebar;
+mod sizes;
 #[cfg(test)]
 mod smoke;
 mod theme;
@@ -825,6 +826,7 @@ impl App {
                     let _ = self.action(UP);
                 }
                 VK_F5 => {
+                    sizes::forget(&self.list.path());
                     self.sidebar.refresh(&self.list.path());
                     self.list.refresh();
                 }
@@ -1039,6 +1041,9 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     app.filter_changed();
                 }
                 list::FOUND => app.list.found(),
+                sizes::COUNTED => {
+                    sizes::counted(&app, *Box::from_raw(lp.0 as *mut sizes::Report));
+                }
                 list::CHANGED => app.list.notified(wp, lp),
                 jobs::DONE => {
                     let done = *Box::from_raw(lp.0 as *mut jobs::Done);

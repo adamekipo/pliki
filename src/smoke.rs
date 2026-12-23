@@ -1074,6 +1074,8 @@ fn copying() -> Result<()> {
     Ok(())
 }
 
+mod sizes;
+
 // Parents of a deep folder stay in sight at the top of the tree.
 #[test]
 #[ignore = "wymaga EXPLORER_TEST_ROOT z test_workspace.ps1"]
