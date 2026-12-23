@@ -1,6 +1,6 @@
 use crate::{
+    disk::{PC, RECENT},
     places,
-    shell::{PC, take_string},
     theme::{self, Fonts},
 };
 use std::{
@@ -11,7 +11,6 @@ use std::{
     path::{Path, PathBuf},
     sync::mpsc,
 };
-pub const RECENT: &str = "Ostatnie";
 pub const BRANCH_READY: u32 = WM_APP + 6;
 pub const BRANCH_TIMER: usize = 2;
 const BATCH: usize = 256;
@@ -24,12 +23,6 @@ use windows::{
     },
     core::{HSTRING, PCWSTR, PWSTR, w},
 };
-
-fn letters(mask: u32) -> impl Iterator<Item = String> {
-    (b'A'..=b'Z')
-        .filter(move |&letter| mask & (1 << (letter - b'A')) != 0)
-        .map(|letter| format!("{}:\\", letter as char))
-}
 
 fn dropbox() -> Option<String> {
     for var in ["LOCALAPPDATA", "APPDATA"] {
@@ -67,7 +60,6 @@ pub struct Sidebar {
     requested: RefCell<HashSet<isize>>,
     sender: mpsc::Sender<Contents>,
     receiver: mpsc::Receiver<Contents>,
-    folder_icon: i32,
 }
 
 struct Contents {
@@ -106,21 +98,17 @@ impl Sidebar {
             send(hwnd, TVM_SETBKCOLOR, 0, theme::FROST.0 as isize);
             send(hwnd, TVM_SETTEXTCOLOR, 0, theme::INK.0 as isize);
             send(hwnd, TVM_SETITEMHEIGHT, (32 * scale / 96) as usize, 0);
-            let mut info = SHFILEINFOW::default();
-            let list = SHGetFileInfoW(
-                w!("folder"),
-                FILE_ATTRIBUTE_DIRECTORY,
-                Some(&mut info),
-                size_of::<SHFILEINFOW>() as u32,
-                SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES,
-            );
-            send(hwnd, TVM_SETIMAGELIST, 0, list as isize);
+            // Icons are drawn by hand. The empty list only reserves their space.
+            let space = ImageList_Create(16 * scale / 96, 16 * scale / 96, ILC_COLOR32, 1, 1);
+            send(hwnd, TVM_SETIMAGELIST, 0, space.0);
             send(
                 hwnd,
                 TVM_SETEXTENDEDSTYLE,
                 (TVS_EX_DOUBLEBUFFER | TVS_EX_AUTOHSCROLL) as usize,
                 (TVS_EX_DOUBLEBUFFER | TVS_EX_AUTOHSCROLL) as isize,
             );
+            // The tree would otherwise animate its scrolling and hold the window.
+            send(hwnd, TVM_SETSCROLLTIME, 0, 0);
             let (sender, receiver) = mpsc::channel();
             let mut bar = Self {
                 hwnd,
@@ -133,28 +121,27 @@ impl Sidebar {
                 requested: RefCell::default(),
                 sender,
                 receiver,
-                folder_icon: info.iIcon,
             };
-            bar.fav = bar.add(TVI_ROOT, "Ulubione", String::new(), SIID_FOLDER);
-            bar.add(TVI_ROOT, RECENT, RECENT.into(), SIID_DOCNOASSOC);
-            let shortcuts = bar.add(TVI_ROOT, "Foldery", String::new(), SIID_FOLDER);
+            bar.fav = bar.add(TVI_ROOT, "Ulubione", String::new());
+            bar.add(TVI_ROOT, RECENT, RECENT.into());
+            let shortcuts = bar.add(TVI_ROOT, "Foldery", String::new());
             for (name, id) in [
                 ("Pulpit", FOLDERID_Desktop),
                 ("Pobrane", FOLDERID_Downloads),
                 ("Dokumenty", FOLDERID_Documents),
                 ("Obrazy", FOLDERID_Pictures),
             ] {
-                if let Ok(path) = SHGetKnownFolderPath(&id, KF_FLAG_DONT_VERIFY, None) {
-                    bar.add(shortcuts, name, take_string(path), SIID_FOLDER);
+                if let Some(path) = places::known(&id) {
+                    bar.add(shortcuts, name, path);
                 }
             }
             if let Some(path) = dropbox() {
-                bar.add(shortcuts, "Dropbox", path, SIID_FOLDER);
+                bar.add(shortcuts, "Dropbox", path);
             }
             send(hwnd, TVM_EXPAND, TVE_EXPAND.0 as usize, shortcuts.0);
-            let pc = bar.add(TVI_ROOT, "Dyski", PC.into(), SIID_DESKTOPPC);
+            let pc = bar.add(TVI_ROOT, "Dyski", PC.into());
             bar.drives = pc;
-            for root in letters(GetLogicalDrives()) {
+            for root in places::drives() {
                 bar.branch(pc, &root);
             }
             send(hwnd, TVM_EXPAND, TVE_EXPAND.0 as usize, pc.0);
@@ -164,17 +151,10 @@ impl Sidebar {
         }
     }
 
-    fn add(&self, parent: HTREEITEM, name: &str, path: String, icon: SHSTOCKICONID) -> HTREEITEM {
-        unsafe {
-            let mut stock = SHSTOCKICONINFO {
-                cbSize: size_of::<SHSTOCKICONINFO>() as u32,
-                ..Default::default()
-            };
-            let _ = SHGetStockIconInfo(icon, SHGSI_SYSICONINDEX, &mut stock);
-            let id = self.insert(parent, name, stock.iSysImageIndex, false);
-            self.paths.borrow_mut().push((id, path));
-            id
-        }
+    fn add(&self, parent: HTREEITEM, name: &str, path: String) -> HTREEITEM {
+        let id = self.insert(parent, name, false);
+        self.paths.borrow_mut().push((id, path));
+        id
     }
 
     // Draws whole rows. The control keeps geometry, hit testing and keyboard support.
@@ -211,15 +191,15 @@ impl Sidebar {
         theme::fill(dc, &draw.rc, theme::FROST);
         let row = theme::inset(draw.rc, px(8), px(1));
         if selected {
-            theme::round(dc, &row, px(7), theme::PAPER);
+            theme::shape(dc, &row, px(7), theme::PAPER, theme::FROST);
             if has(CDIS_FOCUS) {
                 let ring = theme::inset(row, px(2), px(2));
-                theme::round(dc, &ring, px(5), theme::ACCENT);
+                theme::shape(dc, &ring, px(5), theme::ACCENT, theme::PAPER);
                 let inner = theme::inset(ring, px(1), px(1));
-                theme::round(dc, &inner, px(4), theme::PAPER);
+                theme::shape(dc, &inner, px(4), theme::PAPER, theme::ACCENT);
             }
         } else if has(CDIS_HOT) {
-            theme::round(dc, &row, px(7), theme::HOVER);
+            theme::shape(dc, &row, px(7), theme::HOVER, theme::FROST);
         }
         let quiet = if selected {
             theme::ACCENT_INK
@@ -290,13 +270,11 @@ impl Sidebar {
         CDRF_SKIPDEFAULT
     }
 
-    fn insert(&self, parent: HTREEITEM, name: &str, icon: i32, expandable: bool) -> HTREEITEM {
+    fn insert(&self, parent: HTREEITEM, name: &str, expandable: bool) -> HTREEITEM {
         let text = HSTRING::from(name);
         let mut item = TVITEMW {
-            mask: TVIF_TEXT | TVIF_IMAGE | TVIF_SELECTEDIMAGE,
+            mask: TVIF_TEXT,
             pszText: PWSTR(text.as_ptr().cast_mut()),
-            iImage: icon,
-            iSelectedImage: icon,
             ..Default::default()
         };
         if expandable {
@@ -332,21 +310,10 @@ impl Sidebar {
             return *id;
         }
         let id = if parent == self.drives {
-            let mut stock = SHSTOCKICONINFO {
-                cbSize: size_of::<SHSTOCKICONINFO>() as u32,
-                ..Default::default()
-            };
-            unsafe {
-                let _ = SHGetStockIconInfo(SIID_DRIVEFIXED, SHGSI_SYSICONINDEX, &mut stock);
-            }
-            self.insert(
-                parent,
-                &format!("Dysk {}", path.trim_end_matches('\\')),
-                stock.iSysImageIndex,
-                true,
-            )
+            let name = format!("Dysk {}", path.trim_end_matches('\\'));
+            self.insert(parent, &name, true)
         } else {
-            self.insert(parent, places::label(path), self.folder_icon, true)
+            self.insert(parent, places::label(path), true)
         };
         self.branches.borrow_mut().insert(normalized, id);
         self.locations.borrow_mut().insert(id.0, path.into());
@@ -461,7 +428,7 @@ impl Sidebar {
         self.locations.borrow_mut().clear();
         self.branches.borrow_mut().clear();
         self.requested.borrow_mut().clear();
-        for root in letters(unsafe { GetLogicalDrives() }) {
+        for root in places::drives() {
             self.branch(self.drives, &root);
         }
         send(self.hwnd, TVM_EXPAND, TVE_EXPAND.0 as usize, self.drives.0);
@@ -475,7 +442,7 @@ impl Sidebar {
         }
         for path in paths {
             let label = places::label(&path).to_owned();
-            self.add(self.fav, &label, path, SIID_FOLDER);
+            self.add(self.fav, &label, path);
         }
         send(self.hwnd, TVM_EXPAND, TVE_EXPAND.0 as usize, self.fav.0);
     }
@@ -508,21 +475,33 @@ impl Sidebar {
         ) & TVIS_EXPANDED.0 as isize
             != 0
     }
+    fn unfold(&self, id: HTREEITEM) {
+        let mask = TVIS_EXPANDED.0 as isize;
+        if send(self.hwnd, TVM_GETITEMSTATE, id.0 as usize, mask) & mask == 0 {
+            send(self.hwnd, TVM_EXPAND, TVE_EXPAND.0 as usize, id.0);
+        }
+    }
     pub fn mark(&self, path: &str) {
         let location = Path::new(path);
         if location.is_absolute() {
             let mut chain = location.ancestors().collect::<Vec<_>>();
             chain.reverse();
             let mut parent = self.drives;
+            // Selecting would otherwise scroll smoothly and hold the window.
+            send(self.hwnd, WM_SETREDRAW, 0, 0);
             for part in chain {
                 let id = self.branch(parent, &part.to_string_lossy());
-                send(self.hwnd, TVM_EXPAND, TVE_EXPAND.0 as usize, parent.0);
+                self.unfold(parent);
                 parent = id;
             }
             self.expand(parent);
-            send(self.hwnd, TVM_EXPAND, TVE_EXPAND.0 as usize, parent.0);
+            self.unfold(parent);
             send(self.hwnd, TVM_SELECTITEM, TVGN_CARET as usize, parent.0);
             send(self.hwnd, TVM_ENSUREVISIBLE, 0, parent.0);
+            send(self.hwnd, WM_SETREDRAW, 1, 0);
+            unsafe {
+                let _ = InvalidateRect(Some(self.hwnd), None, false);
+            }
             return;
         }
         let item = self
@@ -538,6 +517,7 @@ impl Sidebar {
 
 #[test]
 fn drive_mask_uses_only_present_letters() {
+    use places::letters;
     assert_eq!(letters(0).count(), 0);
     assert_eq!(
         letters(0b10100 | (1 << 25)).collect::<Vec<_>>(),

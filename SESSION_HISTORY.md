@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-23 17:39 +0100 — Claude
+<!-- session-id: 9f112845-0301-400c-ad1f-96bea400ced8 -->
+- Cel: Ekstremalna szybkość na komputerze użytkownika
+- Rezultat: Wersja 0.3.0 z własną listą plików zamiast widoku Windows. Pliki.exe zaktualizowany.
+- Zmiany: src/list.rs, src/disk.rs, src/work.rs, src/drop.rs, src/shell.rs, src/menu.rs, src/main.rs, src/sidebar.rs, src/theme.rs, src/places.rs, src/smoke.rs, usunięty src/recent.rs, .cargo/config.toml, tools/window_tests.ps1, dokumentacja
+- Weryfikacja: check.ps1, testy okna navigation i operations OK w release. Folder użytkownika 35/30/33 ms do ostatniej zmiany obrazu, w 0.2.0 790/769/743. System32 42/36/31 ms. Zrzuty okna obejrzane, EXE zgodny.
+- Otwarte / następny krok: Ocena użytkownika. Nie sprawdzono przeciągania fizyczną myszą, skalowania innego niż 100%, dysków sieciowych i USB.
+
 ## 2026-12-23 16:47 +0100 — Claude
 <!-- session-id: b1a6dee9-d254-4954-b64f-b83050ef982a -->
 - Cel: Git i nowy wygląd aplikacji

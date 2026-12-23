@@ -1,15 +1,19 @@
 #![windows_subsystem = "windows"]
 
+mod disk;
+mod drop;
+mod list;
 mod menu;
 mod places;
-mod recent;
 mod shell;
 mod sidebar;
 #[cfg(test)]
 mod smoke;
 mod theme;
+mod work;
 
-use shell::{Browser, PC};
+use disk::{PC, RECENT};
+use list::{How, List};
 use sidebar::Sidebar;
 use std::{
     cell::{Cell, RefCell},
@@ -38,8 +42,8 @@ const MINIMIZE: usize = 120;
 const MAXIMIZE: usize = 121;
 const CLOSE: usize = 122;
 const COPIED_TIMER: usize = 3;
-const OPEN_RECENT: u32 = WM_APP + 5;
-const MEDIA_FOUND: u32 = WM_APP + 7;
+const OPEN_FILES: u32 = WM_APP + 7;
+const OPEN_PATH: u32 = WM_APP + 8;
 // Identifier, icon in Segoe MDL2 Assets, tooltip and accessible name.
 const BUTTONS: [(usize, &str, &str); 12] = [
     (BACK, "\u{e72b}", "Wstecz (Alt+←)"),
@@ -80,10 +84,8 @@ struct App {
     icon: HICON,
     dpi: i32,
     sidebar: Sidebar,
-    recent: recent::Recent,
-    browser: Browser,
+    list: List,
     recorder: places::Recorder,
-    zoom: Cell<i32>,
     hover: Cell<usize>,
     copied: Cell<bool>,
 }
@@ -243,20 +245,21 @@ impl App {
             )?;
             SendMessageW(tree, WM_SETFONT, Some(WPARAM(fonts.tree.0 as usize)), None);
             let sidebar = Sidebar::new(tree, dpi);
-            let recent = recent::Recent::new(
-                child(
-                    112,
-                    WC_LISTVIEWW,
-                    "Ostatnie",
-                    LVS_REPORT
-                        | LVS_SHAREIMAGELISTS
-                        | LVS_NOSORTHEADER
-                        | LVS_SINGLESEL
-                        | LVS_SHOWSELALWAYS,
-                )?,
-                dpi,
+            let list = child(
+                112,
+                WC_LISTVIEWW,
+                "Pliki",
+                LVS_REPORT | LVS_OWNERDATA | LVS_EDITLABELS | LVS_SHOWSELALWAYS,
+            )?;
+            SendMessageW(list, WM_SETFONT, Some(WPARAM(fonts.tree.0 as usize)), None);
+            SendMessageW(
+                list,
+                LVM_SETTEXTCOLOR,
+                None,
+                Some(LPARAM(theme::INK.0 as isize)),
             );
-            let browser = Browser::new(hwnd, Self::pane(hwnd, dpi))?;
+            drop::Target::register(list)?;
+            let list = List::new(list, hwnd, dpi);
             Ok(Self {
                 hwnd,
                 edit,
@@ -274,10 +277,8 @@ impl App {
                 .unwrap_or_default(),
                 dpi,
                 sidebar,
-                recent,
-                browser,
+                list,
                 recorder: places::Recorder::new(),
-                zoom: Cell::new(0),
                 hover: Cell::new(0),
                 copied: Cell::new(false),
             })
@@ -378,17 +379,14 @@ impl App {
             a.side.right - px(4),
             a.card.bottom - px(TITLE_HEIGHT + 4),
         );
-        unsafe {
-            let _ = self.browser.inner.SetRect(None, pane);
-        }
         place(
-            self.recent.hwnd,
+            self.list.hwnd,
             pane.left,
             pane.top,
             pane.right - pane.left,
             pane.bottom - pane.top,
         );
-        self.recent.fit(self.dpi);
+        self.list.fit();
         unsafe {
             let _ = InvalidateRect(Some(self.button(MAXIMIZE)), None, false);
             let _ = InvalidateRect(Some(self.hwnd), None, false);
@@ -408,7 +406,13 @@ impl App {
             let a = self.areas();
             theme::fill(dc, &all, theme::FROST);
             // The list is a square child window, so it sits inside a rounded card.
-            theme::round(dc, &a.card, self.px(CARD_RADIUS), theme::PAPER);
+            theme::shape(
+                dc,
+                &a.card,
+                self.px(CARD_RADIUS),
+                theme::PAPER,
+                theme::FROST,
+            );
             let icon = self.px(24);
             let _ = DrawIconEx(
                 dc,
@@ -439,14 +443,14 @@ impl App {
             );
             let radius = self.px(8);
             if GetFocus() == self.edit {
-                theme::round(dc, &a.address, radius, theme::ACCENT);
+                theme::shape(dc, &a.address, radius, theme::ACCENT, theme::FROST);
                 let inner = theme::inset(a.address, self.px(2), self.px(2));
-                theme::round(dc, &inner, radius - self.px(2), theme::PAPER);
+                theme::shape(dc, &inner, radius - self.px(2), theme::PAPER, theme::ACCENT);
             } else {
-                theme::round(dc, &a.address, radius, theme::PAPER);
+                theme::shape(dc, &a.address, radius, theme::PAPER, theme::FROST);
             }
-            theme::round(dc, &a.view, radius, theme::PAPER);
-            theme::round(dc, &a.size, radius, theme::PAPER);
+            theme::shape(dc, &a.view, radius, theme::PAPER, theme::FROST);
+            theme::shape(dc, &a.size, radius, theme::PAPER, theme::FROST);
             let (x, y) = (dirty.left, dirty.top);
             let _ = BitBlt(screen, x, y, w, h, Some(dc), x, y, SRCCOPY);
             SelectObject(dc, old);
@@ -456,13 +460,10 @@ impl App {
         }
     }
     fn place(&self) -> String {
-        if self.recent.active.get() {
-            return sidebar::RECENT.into();
-        }
-        let path = &self.browser.nav.borrow().path;
+        let path = self.list.path();
         match path.strip_suffix(r":\") {
             Some(letter) => format!("Dysk {letter}:"),
-            None => places::label(path).into(),
+            None => places::label(&path).into(),
         }
     }
     fn draw(&self, item: &DRAWITEMSTRUCT) {
@@ -472,9 +473,7 @@ impl App {
         };
         let state = item.itemState.0;
         let caption = id >= MINIMIZE;
-        let pinned = id == PIN
-            && !self.recent.active.get()
-            && self.sidebar.pinned(&self.browser.nav.borrow().path);
+        let pinned = id == PIN && self.sidebar.pinned(&self.list.path());
         let icon = match id {
             PIN if pinned => "\u{e735}",
             COPY if self.copied.get() => "\u{e73e}",
@@ -487,7 +486,7 @@ impl App {
             theme::PAPER
         };
         let disabled = state & ODS_DISABLED.0 != 0;
-        let active = !disabled && matches!((id, self.zoom.get()), (DETAILS, 0) | (TILES, 1..));
+        let active = !disabled && matches!((id, self.list.zoom()), (DETAILS, 0) | (TILES, 1..));
         let hover = self.hover.get() == id;
         let pressed = state & ODS_SELECTED.0 != 0;
         let (bg, fg) = if disabled {
@@ -519,12 +518,14 @@ impl App {
             let old = SelectObject(dc, bitmap.into());
             theme::fill(dc, &area, if caption { bg } else { base });
             let mut inner = area;
+            let mut around = base;
             if state & ODS_FOCUS.0 != 0 && state & ODS_NOFOCUSRECT.0 == 0 {
-                theme::round(dc, &area, self.px(6), theme::ACCENT);
+                theme::shape(dc, &area, self.px(6), theme::ACCENT, base);
+                around = theme::ACCENT;
                 inner = theme::inset(area, self.px(2), self.px(2));
             }
             if !caption {
-                theme::round(dc, &inner, self.px(6), bg);
+                theme::shape(dc, &inner, self.px(6), bg, around);
             }
             let font = if caption {
                 self.fonts.small_icon
@@ -549,17 +550,12 @@ impl App {
         }
     }
     fn address(&self) {
-        let path = if self.recent.active.get() {
-            sidebar::RECENT.to_string()
-        } else {
-            self.browser.nav.borrow().path.clone()
-        };
+        let path = self.list.path();
         unsafe {
             let _ = SetWindowTextW(self.edit, &HSTRING::from(&path));
-            for id in [PIN, COPY, DETAILS, TILES, LESS, MORE] {
+            for id in [PIN, COPY] {
                 if let Ok(button) = GetDlgItem(Some(self.hwnd), id as i32) {
-                    let enabled = !self.recent.active.get()
-                        && (id != PIN || std::path::Path::new(&path).is_absolute());
+                    let enabled = std::path::Path::new(&path).is_absolute();
                     let _ = EnableWindow(button, enabled);
                     if id == PIN {
                         let label = if self.sidebar.pinned(&path) {
@@ -591,52 +587,12 @@ impl App {
         self.sidebar.mark(&path);
     }
     fn focus_list(&self) {
-        if self.recent.active.get() {
-            focus(self.recent.hwnd);
-            return;
-        }
-        if let Ok(view) = self.browser.view() {
-            unsafe {
-                let _ = view.UIActivate(SVUIA_ACTIVATE_FOCUS.0 as u32);
-            }
-        }
-    }
-    // The length column makes the Shell list the folder again, which is visible
-    // as a flash. Ask for it only where some file can have a length.
-    fn find_media(&self) {
-        let path = self.browser.nav.borrow().path.clone();
-        if !std::path::Path::new(&path).is_absolute() {
-            return;
-        }
-        let window = self.hwnd.0 as usize;
-        std::thread::spawn(move || {
-            if places::has_media(&path) {
-                let path = Box::into_raw(Box::new(path));
-                unsafe {
-                    let window = Some(HWND(window as *mut _));
-                    if PostMessageW(window, MEDIA_FOUND, WPARAM(0), LPARAM(path as isize)).is_err()
-                    {
-                        drop(Box::from_raw(path));
-                    }
-                }
-            }
-        });
+        focus(self.list.hwnd);
     }
     fn navigated(&self) {
-        self.recent.hide();
-        self.recorder.later(&self.browser.nav.borrow().path);
+        self.recorder.later(&self.list.path());
         self.address();
-        if self.zoom.get() > 0 {
-            let _ = self.browser.set_size(self.zoom.get());
-        } else {
-            self.find_media();
-        }
         self.focus_list();
-        if let Ok(view) = self.browser.view() {
-            menu::attach(&view);
-            shell::style(&view);
-            let _ = self.browser.nav.borrow().restore(&view);
-        }
     }
     fn action(&self, id: usize) -> Result<()> {
         let command = match id {
@@ -657,17 +613,9 @@ impl App {
                 )
             };
         }
-        if self.recent.active.get() {
-            if matches!(id, BACK | UP) {
-                self.recent.hide();
-                self.address();
-                self.focus_list();
-            }
-            return Ok(());
-        }
         match id {
             PIN => {
-                let path = self.browser.nav.borrow().path.clone();
+                let path = self.list.path();
                 if std::path::Path::new(&path).is_absolute() {
                     match places::toggle(&path) {
                         Ok(paths) => {
@@ -686,15 +634,9 @@ impl App {
                     }
                 }
             }
-            BACK => {
-                let _ = self.browser.travel(SBSP_NAVIGATEBACK);
-            }
-            NEXT => {
-                let _ = self.browser.travel(SBSP_NAVIGATEFORWARD);
-            }
-            UP => {
-                let _ = self.browser.travel(SBSP_PARENT);
-            }
+            BACK => self.list.travel(How::Back),
+            NEXT => self.list.travel(How::Next),
+            UP => self.list.up(),
             COPY => {
                 self.address();
                 focus(self.edit);
@@ -710,14 +652,10 @@ impl App {
                 let size = match id {
                     DETAILS => 0,
                     TILES => 96,
-                    LESS => (self.zoom.get() - 32).max(32),
-                    _ => (self.zoom.get() + 32).clamp(64, 256),
+                    LESS => (self.list.zoom() - 32).max(32),
+                    _ => (self.list.zoom() + 32).clamp(64, 256),
                 };
-                self.browser.set_size(size)?;
-                if size == 0 {
-                    self.find_media();
-                }
-                self.zoom.set(size);
+                self.list.set_zoom(size);
                 for button in [DETAILS, TILES] {
                     unsafe {
                         let _ = InvalidateRect(
@@ -750,14 +688,11 @@ impl App {
             match key {
                 VK_RETURN => {
                     let path = text(self.edit);
-                    if self.recent.active.get() && path == sidebar::RECENT {
-                        self.focus_list();
-                    } else if path == self.browser.nav.borrow().path {
-                        self.recent.hide();
+                    if path == self.list.path() {
                         self.address();
                         self.focus_list();
-                    } else if let Err(e) = self.browser.open(path.trim().trim_matches('"')) {
-                        display_error(self.hwnd, e);
+                    } else {
+                        self.list.open(&path);
                     }
                 }
                 VK_ESCAPE => {
@@ -800,88 +735,96 @@ impl App {
                 VK_TAB => self.focus_list(),
                 _ => return false,
             }
-        } else if msg.hwnd == self.recent.hwnd {
+        } else if msg.hwnd == self.list.hwnd {
             match key {
-                VK_BACK | VK_ESCAPE => {
-                    let _ = self.action(BACK);
+                VK_BACK => {
+                    let _ = self.action(UP);
                 }
-                VK_F5 => self.recent.refresh(self.hwnd),
-                VK_RETURN => self.open_recent(),
-                _ => return false,
+                VK_F5 => {
+                    self.sidebar.refresh(&self.list.path());
+                    self.list.refresh();
+                }
+                _ => return menu::shortcut(self, key, ctrl, key_down(VK_SHIFT), alt),
             }
         } else {
-            let mut name = [0u16; 64];
-            let n = unsafe { GetClassNameW(msg.hwnd, &mut name) };
-            if String::from_utf16_lossy(&name[..n as usize]).eq_ignore_ascii_case("Edit") {
-                return false;
-            }
-            if key == VK_BACK {
-                let _ = self.action(UP);
-            } else if key == VK_F5 {
-                let path = self.browser.nav.borrow().path.clone();
-                self.sidebar.refresh(&path);
-                if let Ok(v) = self.browser.view() {
-                    unsafe {
-                        let _ = v.Refresh();
-                    }
-                }
-            } else if let Ok(view) = self.browser.view() {
-                return unsafe { view.TranslateAccelerator(msg) == S_OK };
-            } else {
-                return false;
-            }
+            // The name editor of the list.
+            self.list.rejected.set(key == VK_ESCAPE);
+            return false;
         }
         true
     }
     fn open_selected(&self) {
-        let Some(path) = self.sidebar.selected() else {
-            return;
-        };
-        if path == sidebar::RECENT {
-            self.recent.show(self.hwnd);
-            self.address();
-        } else if self.recent.active.get() && path == self.browser.nav.borrow().path {
-            let _ = self.action(BACK);
-        } else if let Err(e) = self.browser.open(&path) {
-            display_error(self.hwnd, e);
-            self.address();
+        if let Some(path) = self.sidebar.selected() {
+            if path == self.list.path() {
+                self.focus_list();
+            } else {
+                self.list.open(&path);
+            }
         }
     }
-    fn open_recent(&self) {
-        let Some((path, folder)) = self.recent.selected() else {
+    // Opens what is selected in the list. Programs start on their own thread,
+    // so a slow one never freezes the window.
+    fn open_files(&self) {
+        let chosen = self.list.selected();
+        if let Some((path, true)) = chosen.first() {
+            self.list.open(path);
             return;
-        };
-        if folder {
-            if path == self.browser.nav.borrow().path {
-                let _ = self.action(BACK);
-                places::record(&path);
-            } else if let Err(e) = self.browser.open(&path) {
-                display_error(self.hwnd, e);
-            }
-        } else {
-            let result = unsafe {
-                ShellExecuteW(
-                    Some(self.hwnd),
-                    PCWSTR::null(),
-                    &HSTRING::from(&path),
-                    PCWSTR::null(),
-                    PCWSTR::null(),
-                    SW_SHOWNORMAL,
-                )
-            };
-            if result.0 as usize > 32 {
-                places::record(&path);
-                self.recent.refresh(self.hwnd);
-            } else {
-                unsafe {
-                    MessageBoxW(
-                        Some(self.hwnd),
-                        w!("Nie udało się otworzyć pliku."),
-                        w!("Ostatnie"),
-                        MB_ICONWARNING,
-                    );
+        }
+        for (path, _) in chosen.into_iter().filter(|(_, folder)| !folder) {
+            self.recorder.later(&path);
+            let window = self.hwnd.0 as usize;
+            std::thread::spawn(move || {
+                let _com = shell::Com::new();
+                let window = HWND(window as *mut _);
+                if path.to_lowercase().ends_with(".lnk")
+                    && let Some(target) = places::target(std::path::Path::new(&path))
+                    && std::path::Path::new(&target).is_dir()
+                {
+                    send_path(window, target);
+                    return;
                 }
-            }
+                let file = HSTRING::from(&path);
+                let parent = std::path::Path::new(&path).parent().unwrap();
+                let dir = HSTRING::from(parent.as_os_str());
+                let mut info = SHELLEXECUTEINFOW {
+                    cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+                    // Windows reports a failure in its own message.
+                    fMask: SEE_MASK_NOASYNC,
+                    hwnd: window,
+                    lpFile: PCWSTR(file.as_ptr()),
+                    lpDirectory: PCWSTR(dir.as_ptr()),
+                    nShow: SW_SHOWNORMAL.0,
+                    ..Default::default()
+                };
+                unsafe {
+                    let _ = ShellExecuteExW(&mut info);
+                }
+            });
+        }
+    }
+    fn failed(&self, path: &str, error: std::io::Error) {
+        self.address();
+        unsafe {
+            MessageBoxW(
+                Some(self.hwnd),
+                &HSTRING::from(format!(
+                    "Nie udało się otworzyć folderu:\n{path}\n\n{error}"
+                )),
+                w!("Pliki"),
+                MB_OK | MB_ICONWARNING,
+            );
+        }
+        if self.list.path().is_empty() {
+            self.list.open(PC);
+        }
+    }
+}
+
+fn send_path(window: HWND, path: String) {
+    let path = Box::into_raw(Box::new(path));
+    unsafe {
+        if PostMessageW(Some(window), OPEN_PATH, WPARAM(0), LPARAM(path as isize)).is_err() {
+            std::mem::drop(Box::from_raw(path));
         }
     }
 }
@@ -945,6 +888,9 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             _ => {}
         }
+        if let Some(result) = menu::message(msg, wp, lp) {
+            return result;
+        }
         if let Some(app) = app() {
             match msg {
                 WM_APPCOMMAND => {
@@ -958,15 +904,34 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     return LRESULT(1);
                 }
                 WM_SIZE if wp.0 != SIZE_MINIMIZED as usize => app.layout(),
-                MEDIA_FOUND => {
-                    let path = Box::from_raw(lp.0 as *mut String);
-                    if app.zoom.get() == 0
-                        && !app.recent.active.get()
-                        && *path == app.browser.nav.borrow().path
-                    {
-                        let _ = app.browser.show_duration();
+                OPEN_PATH => app.list.open(&Box::from_raw(lp.0 as *mut String)),
+                OPEN_FILES => app.open_files(),
+                list::LOADED => {
+                    while let Some(event) = app.list.loaded() {
+                        match event {
+                            Some(list::Event::Opened) => app.navigated(),
+                            Some(list::Event::Failed(path, error)) => app.failed(&path, error),
+                            None => {}
+                        }
                     }
                 }
+                list::FOUND => app.list.found(),
+                list::CHANGED => app.list.notified(wp, lp),
+                list::RENAMED => {
+                    let (path, name) = *Box::from_raw(lp.0 as *mut (String, String));
+                    match menu::rename(hwnd, &path, &name) {
+                        Ok(()) => {
+                            let new = std::path::Path::new(&path).with_file_name(&name);
+                            let new = new.to_string_lossy().into_owned();
+                            *app.list.renamed.borrow_mut() = Some((path, new));
+                            app.list.want(&name, false);
+                        }
+                        Err(e) => menu::report(hwnd, e),
+                    }
+                }
+                WM_TIMER if wp.0 == list::TIMER => app.list.timer(),
+                // A drive was connected or removed.
+                WM_DEVICECHANGE if app.list.path() == PC => app.list.changed(),
                 WM_TIMER if wp.0 == COPIED_TIMER => {
                     let _ = KillTimer(Some(hwnd), COPIED_TIMER);
                     app.copied.set(false);
@@ -1014,8 +979,11 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                             app.sidebar.expand(event.itemNew.hItem);
                         }
                     }
-                    if header.hwndFrom == app.recent.hwnd && header.code == LVN_ITEMACTIVATE {
-                        let _ = PostMessageW(Some(hwnd), OPEN_RECENT, WPARAM(0), LPARAM(0));
+                    if header.hwndFrom == app.list.hwnd {
+                        if header.code == LVN_ITEMACTIVATE {
+                            let _ = PostMessageW(Some(hwnd), OPEN_FILES, WPARAM(0), LPARAM(0));
+                        }
+                        return LRESULT(app.list.notify(lp, &app.fonts));
                     }
                     if header.hwndFrom == app.sidebar.hwnd && header.code == NM_CLICK {
                         let mut hit = TVHITTESTINFO::default();
@@ -1038,11 +1006,7 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     app.sidebar.ready(hwnd);
                 }
                 sidebar::BRANCH_READY => app.sidebar.ready(hwnd),
-                OPEN_RECENT => app.open_recent(),
-                recent::LOADED => app.recent.loaded(),
-                WM_ACTIVATEAPP if wp.0 != 0 && app.recent.active.get() => app.recent.refresh(hwnd),
-                shell::NAVIGATED => app.navigated(),
-                shell::FAILED => app.address(),
+                WM_ACTIVATEAPP if wp.0 != 0 && app.list.path() == RECENT => app.list.refresh(),
                 _ => return DefWindowProcW(hwnd, msg, wp, lp),
             }
             return LRESULT(0);
@@ -1055,6 +1019,7 @@ fn create(start: &str) -> Result<HWND> {
     unsafe {
         InitCommonControls();
         theme::start();
+        disk::load_settings();
         let instance = GetModuleHandleW(None)?.into();
         let wc = WNDCLASSW {
             lpfnWndProc: Some(window_proc),
@@ -1096,10 +1061,7 @@ fn create(start: &str) -> Result<HWND> {
         )?;
         app.layout();
         let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
-        if let Err(e) = app.browser.open(start) {
-            display_error(hwnd, e);
-            app.browser.open(PC)?;
-        }
+        app.list.open(start);
         Ok(hwnd)
     }
 }

@@ -1,4 +1,3 @@
-#[cfg(not(test))]
 use crate::shell::take_string;
 use std::{
     cmp::Reverse,
@@ -10,8 +9,8 @@ use std::{
     time::SystemTime,
 };
 use windows::{
-    Win32::{System::Com::*, UI::Shell::*},
-    core::{HSTRING, Interface},
+    Win32::{Storage::FileSystem::GetLogicalDrives, System::Com::*, UI::Shell::*},
+    core::{GUID, HSTRING, Interface},
 };
 
 pub const LIMIT: usize = 50;
@@ -113,31 +112,23 @@ impl Drop for Recorder {
     }
 }
 
-// Only names are read, so even thousands of files take a few milliseconds.
-pub fn has_media(folder: &str) -> bool {
-    const MEDIA: [&str; 22] = [
-        "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma", "aiff", "mid", "mp4", "mkv",
-        "avi", "mov", "wmv", "webm", "m4v", "mpg", "mpeg", "ts", "mts", "3gp",
-    ];
-    fs::read_dir(folder).is_ok_and(|files| {
-        files.flatten().any(|file| {
-            let name = file.file_name();
-            Path::new(&name)
-                .extension()
-                .and_then(|v| v.to_str())
-                .is_some_and(|v| MEDIA.iter().any(|m| v.eq_ignore_ascii_case(m)))
-        })
-    })
+pub fn letters(mask: u32) -> impl Iterator<Item = String> {
+    (b'A'..=b'Z')
+        .filter(move |&letter| mask & (1 << (letter - b'A')) != 0)
+        .map(|letter| format!("{}:\\", letter as char))
+}
+pub fn drives() -> impl Iterator<Item = String> {
+    letters(unsafe { GetLogicalDrives() })
+}
+pub fn known(id: &GUID) -> Option<String> {
+    unsafe { SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, None) }
+        .ok()
+        .map(take_string)
 }
 
 #[cfg(not(test))]
 fn windows_recent() -> Option<PathBuf> {
-    unsafe {
-        SHGetKnownFolderPath(&FOLDERID_Recent, KF_FLAG_DONT_VERIFY, None)
-            .ok()
-            .map(take_string)
-            .map(PathBuf::from)
-    }
+    known(&FOLDERID_Recent).map(PathBuf::from)
 }
 #[cfg(test)]
 pub fn windows_recent() -> Option<PathBuf> {
@@ -145,7 +136,7 @@ pub fn windows_recent() -> Option<PathBuf> {
 }
 
 // Read the target only. Never invoke a .lnk or replay its command-line arguments.
-fn target(link: &Path) -> Option<String> {
+pub fn target(link: &Path) -> Option<String> {
     unsafe {
         let item: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
         let file: IPersistFile = item.cast().ok()?;

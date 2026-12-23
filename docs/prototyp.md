@@ -8,13 +8,15 @@ Gwiazdka w polu adresu dodaje bieżący folder do „Ulubionych”, a wypełnion
 
 „Ostatnie” pokazują do 50 różnych plików i folderów, od najnowszego. Dwuklik lub Enter otwiera pozycję, F5 odświeża listę. Aplikacja łączy historię odwiedzonych folderów i plików otwartych z tej listy z dostępnymi skrótami z katalogu Recent systemu Windows. Uwzględnia późniejsze modyfikacje znanych plików. Programy, które nie zgłaszają plików Windows, mogą nie trafić do historii. Dane aplikacji są w `%LOCALAPPDATA%\ExplorerRust\favorites.json` oraz `visits.json`.
 
-Widok „Szczegóły” dodaje kolumnę „Długość” po wczytaniu folderu. Dostępność czasu trwania zależy od obsługi formatu przez Windows. Rozmiar miniatur zmienisz ikonami lupy.
+Widok „Szczegóły” pokazuje kolumnę „Długość” w folderach z nagraniami. Dostępność czasu trwania zależy od obsługi formatu przez Windows. Rozmiar miniatur zmienisz ikonami lupy.
 
 Okno przesuniesz za pasek z nazwą folderu. Podwójne kliknięcie tego paska maksymalizuje okno.
 
 ## Menu pod prawym przyciskiem
 
-W zwykłym folderze kliknij prawym przyciskiem na liście plików. Menu dla zaznaczenia zawiera m.in. otwieranie, zmianę nazwy, kopiowanie, wycinanie, właściwości i dwa tryby usuwania. Dla pojedynczego pliku możesz wybrać program. Przy wykrytym 7-Zip dostępne są otwarcie w 7-Zip i dodanie do archiwum. Kliknięcie tła otwiera menu tworzenia folderu, wklejania, kopiowania ścieżki i właściwości. Shift + prawy przycisk otwiera menu Windows.
+W zwykłym folderze kliknij prawym przyciskiem na liście plików. Menu dla zaznaczenia zawiera m.in. otwieranie, zmianę nazwy, kopiowanie, wycinanie, właściwości i dwa tryby usuwania. Dla pojedynczego pliku możesz wybrać program. Przy wykrytym 7-Zip dostępne są otwarcie w 7-Zip i dodanie do archiwum. Kliknięcie tła otwiera menu tworzenia folderu, wklejania, kopiowania ścieżki i właściwości. Shift + prawy przycisk otwiera menu Windows. „Ostatnie” i „Ten komputer” mają krótsze menu.
+
+Skróty na liście: Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, Ctrl+Shift+N (nowy folder), F2 (zmiana nazwy), Delete, Shift+Delete, Alt+Enter (właściwości). Ctrl+Z cofa ostatnią zmianę nazwy.
 
 Operacje na plikach są rzeczywiste. „Usuń na stałe” prosi o potwierdzenie i pomija Kosz. Shift+Delete również pomija Kosz.
 
@@ -43,17 +45,16 @@ Po próbie wykonaj `.\tools\test_workspace.ps1 -Clean $katalog`.
 
 `.\tools\screenshot.ps1 -Folder C:\Windows -Output zrzut.png` uruchamia wersję release, zapisuje obraz jej okna i zamyka ją. Nie rusza myszy ani zapisanej historii. `-Recent` pokazuje „Ostatnie”, `-Width` i `-Height` zmieniają rozmiar, `-Click 106` wciska przycisk o podanym identyfikatorze z `src/main.rs`.
 
-## Automatyczna próba okna
+## Automatyczne próby okna
 
-Test w `src/smoke.rs` sprawdza widok Windows, obsługę przycisku i klawiszy oraz mierzy czas do dostępności pierwszej nazwy w IFolderView2. Pomiar nie obejmuje fizycznego wyświetlenia klatki.
+Testy są w `src/smoke.rs`. Skrypt tworzy dane, uruchamia podane testy równolegle i sprząta.
 
 ```powershell
 .\tools\rust-env.ps1
-$env:EXPLORER_TEST_ROOT = .\tools\test_workspace.ps1 -Large
-try {
-    cargo test --release navigation -- --ignored --nocapture
-} finally {
-    .\tools\test_workspace.ps1 -Clean $env:EXPLORER_TEST_ROOT
-    Remove-Item Env:EXPLORER_TEST_ROOT
-}
+.\tools\window_tests.ps1 -Tests navigation,operations
+.\tools\window_tests.ps1 -Tests visible -Dirs 'C:\Windows\System32|E:\'
 ```
+
+- `navigation` sprawdza przyciski, klawisze, drzewo, historię i zmiany z innego programu.
+- `operations` sprawdza kopiowanie, przenoszenie, usuwanie i zmianę nazwy. Działa w osobnej stacji okien, więc nie rusza schowka użytkownika.
+- `visible`, `speed` i `thumbnails` to pomiary. Uruchamiaj je pojedynczo, bo równoległe zakłócają wyniki. `visible` podaje, po ilu milisekundach zmieniał się obraz okna.

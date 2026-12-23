@@ -20,19 +20,27 @@ fn pump_until(label: &str, mut ready: impl FnMut() -> bool) {
     }
 }
 
-fn name(item: IShellItem) -> Result<String> {
+fn count(app: &App) -> usize {
+    app.list.count()
+}
+
+fn selected(app: &App) -> String {
+    app.list
+        .selected()
+        .first()
+        .map_or(String::new(), |(p, _)| p.clone())
+}
+
+fn wait(time: u64) {
+    let start = Instant::now();
+    pump_until("pause", || start.elapsed() > Duration::from_millis(time));
+}
+
+fn finish(hwnd: HWND) {
     unsafe {
-        item.GetDisplayName(SIGDN_FILESYSPATH)
-            .map(shell::take_string)
+        SendMessageW(hwnd, WM_CLOSE, None, None);
+        OleUninitialize();
     }
-}
-
-fn count(app: &App) -> Option<i32> {
-    unsafe { app.browser.folder().ok()?.ItemCount(SVGIO_ALLVIEW).ok() }
-}
-
-fn selected(app: &App) -> Result<String> {
-    unsafe { name(app.browser.folder()?.GetSelection(false)?.GetItemAt(0)?) }
 }
 
 #[test]
@@ -76,7 +84,7 @@ fn navigation() -> Result<()> {
             SetWindowTextW(a.edit, &HSTRING::from(&root))?;
         }
         assert!(a.keyboard(&key(a.edit, VK_RETURN)));
-        pump_until("root", || at(&root) && count(&a).unwrap_or(0) >= 5);
+        pump_until("root", || at(&root) && count(&a) >= 5);
         println!("OK: dysk i pasek adresu {:?}", opened.elapsed());
         pump_until("tree root", || a.sidebar.expanded(&root));
         assert!(a.sidebar.expanded(drive));
@@ -91,52 +99,32 @@ fn navigation() -> Result<()> {
         println!("OK: dodanie i usunięcie własnego ulubionego");
         a.action(TILES)?;
         a.action(MORE)?;
-        let mut mode = FOLDERVIEWMODE::default();
-        let mut size = 0;
-        unsafe {
-            a.browser
-                .folder()?
-                .GetViewModeAndIconSize(&mut mode, &mut size)?;
-        }
-        assert!(size >= 96);
+        assert_eq!(a.list.zoom(), 128);
         a.action(DETAILS)?;
-        unsafe {
-            a.browser
-                .folder()?
-                .GetViewModeAndIconSize(&mut mode, &mut size)?;
-        }
-        assert_eq!(mode, FVM_DETAILS);
-        let has_length = || unsafe {
-            let manager: IColumnManager = a.browser.inner.GetCurrentView()?;
-            let n = manager.GetColumnCount(CM_ENUM_VISIBLE)?;
-            let mut keys = vec![PROPERTYKEY::default(); n as usize];
-            manager.GetColumns(CM_ENUM_VISIBLE, &mut keys)?;
-            Result::Ok(
-                keys.contains(&windows::Win32::Storage::EnhancedStorage::PKEY_Media_Duration),
-            )
-        };
-        assert!(!has_length()?, "bez plików multimedialnych");
+        assert_eq!(a.list.zoom(), 0);
+        assert!(!a.list.has_length_column(), "bez plików multimedialnych");
         let media = std::path::Path::new(&root).join("Nagrania");
         std::fs::create_dir(&media).unwrap();
         std::fs::write(media.join("test.MP3"), "").unwrap();
         let media = media.display().to_string();
-        a.browser.open(&media)?;
-        pump_until("length column", || {
-            at(&media) && has_length().unwrap_or(false)
-        });
-        a.browser.open(&root)?;
-        pump_until("root again", || at(&root) && count(&a).unwrap_or(0) >= 5);
+        a.list.open(&media);
+        pump_until("length column", || at(&media) && a.list.has_length_column());
+        a.list.open(&root);
+        pump_until("root again", || at(&root) && count(&a) >= 5);
         println!("OK: miniatury i szczegóły");
-        let folder = a.browser.folder()?;
-        assert!((0..count(&a).unwrap()).any(|i| unsafe {
-            folder
-                .GetItem(i)
-                .and_then(name)
-                .is_ok_and(|s| s.ends_with("Zażółć plik.txt"))
-        }));
-        drop(folder);
-        a.browser.open(&empty)?;
-        pump_until("empty", || at(&empty) && count(&a) == Some(0));
+        assert!(a.list.names().contains(&"Zażółć plik.txt".to_string()));
+        // Another program adds and removes a file while the folder is open.
+        let outside = std::path::Path::new(&root).join("Z zewnątrz.txt");
+        let has = || a.list.names().contains(&"Z zewnątrz.txt".to_string());
+        wait(300);
+        std::fs::write(&outside, "x").unwrap();
+        let start = Instant::now();
+        pump_until("outside change", has);
+        println!("OK: nowy plik z innego programu po {:?}", start.elapsed());
+        std::fs::remove_file(&outside).unwrap();
+        pump_until("outside removal", || !has());
+        a.list.open(&empty);
+        pump_until("empty", || at(&empty) && count(&a) == 0);
         assert_eq!(a.sidebar.selected().as_deref(), Some(empty.as_str()));
         assert!(a.sidebar.expanded(&root));
         check_menu(&a, 0)?;
@@ -155,16 +143,12 @@ fn navigation() -> Result<()> {
             Ok(())
         };
         click(unsafe { GetFocus() }, XBUTTON1)?;
-        pump_until("mouse back", || {
-            at(&root) && selected(&a).ok().as_ref() == Some(&empty)
-        });
+        pump_until("mouse back", || at(&root) && selected(&a) == empty);
         click(a.sidebar.hwnd, XBUTTON2)?;
-        pump_until("mouse forward", || at(&empty) && count(&a) == Some(0));
+        pump_until("mouse forward", || at(&empty) && count(&a) == 0);
         println!("OK: boczne przyciski myszy na liście i w drzewie");
         assert!(a.keyboard(&key(unsafe { GetFocus() }, VK_BACK)));
-        pump_until("restore", || {
-            at(&root) && selected(&a).ok().as_ref() == Some(&empty)
-        });
+        pump_until("restore", || at(&root) && selected(&a) == empty);
         println!("OK: nazwa Unicode, pusty folder, zaznaczenie po powrocie");
         assert_eq!(a.sidebar.selected().as_deref(), Some(root.as_str()));
         check_menu(&a, 1)?;
@@ -172,36 +156,27 @@ fn navigation() -> Result<()> {
         println!("OK: drzewo i menu dla tła i zaznaczenia");
         for i in 1..=3 {
             let start = Instant::now();
-            a.browser.open(&large)?;
-            pump_until("first item", || {
-                at(&large)
-                    && a.browser
-                        .folder()
-                        .and_then(|v| unsafe { v.GetItem(0) })
-                        .and_then(name)
-                        .is_ok_and(|s| s.starts_with(&large))
-            });
+            a.list.open(&large);
+            pump_until("first item", || at(&large) && !a.list.names().is_empty());
             println!("{i}: pierwsza nazwa w widoku {:?}", start.elapsed());
-            pump_until("5000", || count(&a) == Some(5000));
+            pump_until("5000", || count(&a) == 5000);
             unsafe {
                 let button = GetDlgItem(Some(hwnd), UP as i32)?;
                 SendMessageW(button, BM_CLICK, None, None);
             }
-            pump_until("return", || {
-                at(&root) && selected(&a).ok().as_ref() == Some(&large)
-            });
+            pump_until("return", || at(&root) && selected(&a) == large);
         }
-        a.browser.open(&large)?;
+        a.list.open(&large);
         pump_until("enter large", || at(&large));
         a.action(UP)?;
         pump_until("back", || at(&root));
-        a.browser.open(&empty)?;
+        a.list.open(&empty);
         let start = Instant::now();
         pump_until("late results", || {
             start.elapsed() > Duration::from_millis(750)
         });
         assert!(at(&empty));
-        assert_eq!(count(&a), Some(0));
+        assert_eq!(count(&a), 0);
         assert_eq!(a.sidebar.selected().as_deref(), Some(empty.as_str()));
         println!("OK: szybki powrót i zmiana folderu");
         let doc = format!(r"{root}\Zażółć plik.txt");
@@ -214,17 +189,14 @@ fn navigation() -> Result<()> {
             let persist: IPersistFile = link.cast()?;
             persist.Save(&HSTRING::from(recent.join("test.lnk").as_os_str()), true)?;
         }
-        a.sidebar.mark(sidebar::RECENT);
+        a.sidebar.mark(RECENT);
         a.open_selected();
-        pump_until("ostatnie", || {
-            a.recent.selected() == Some((doc.clone(), false))
-        });
-        assert_eq!(text(a.edit), sidebar::RECENT);
+        pump_until("ostatnie", || at(RECENT) && a.list.targets().contains(&doc));
         pump_until("saved visit", || {
             places::recent().iter().any(|r| r.path == empty && r.folder)
         });
         a.action(BACK)?;
-        assert!(at(&empty));
+        pump_until("back from recent", || at(&empty));
         println!("OK: skrót Windows i lokalne foldery w Ostatnich");
         let base = std::path::Path::new(&root).join("Cel");
         let first = menu::new_folder(&base).unwrap();
@@ -232,10 +204,7 @@ fn navigation() -> Result<()> {
         assert_ne!(first, second);
         assert!(first.is_dir() && second.is_dir());
     }
-    unsafe {
-        SendMessageW(hwnd, WM_CLOSE, None, None);
-        OleUninitialize();
-    }
+    finish(hwnd);
     Ok(())
 }
 
@@ -305,7 +274,7 @@ fn check_right_click(parent: HWND, expected: i32) -> Result<()> {
 
 fn check_menu(a: &App, count: i32) -> Result<()> {
     use std::sync::atomic::Ordering;
-    let view = unsafe { a.browser.view()?.GetWindow()? };
+    let view = a.list.hwnd;
     menu::OPENED.store(-1, Ordering::Relaxed);
     unsafe {
         SendMessageW(
@@ -349,14 +318,14 @@ fn speed() -> Result<()> {
     for path in [&root, &empty, &project, &large] {
         let (mut call, mut total, mut block) = (vec![], vec![], vec![]);
         for _ in 0..7 {
-            a.browser.open(if path == &root { &empty } else { &root })?;
+            a.list.open(if path == &root { &empty } else { &root });
             settle(150);
             let t = Instant::now();
-            a.browser.open(path)?;
+            a.list.open(path);
             call.push(ms(t));
             // The longest single message is the longest freeze.
             let mut worst = 0f64;
-            while text(a.edit) != *path || t.elapsed() < Duration::from_millis(700) {
+            while text(a.edit) != *path || t.elapsed() < Duration::from_millis(300) {
                 let mut msg = MSG::default();
                 if unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
                     let one = Instant::now();
@@ -389,15 +358,28 @@ fn speed() -> Result<()> {
             .collect();
         println!("  {name:22} {:.2?} ms (mediana, max)", median(v));
     };
-    a.browser.open(&project)?;
+    a.list.open(&project);
     settle(900);
     bench("zapis historii", &|| a.recorder.later(&project));
     bench("address", &|| a.address());
     bench("sidebar.mark", &|| a.sidebar.mark(&project));
-    bench("show_duration", &|| {
-        let _ = a.browser.show_duration();
+    let turn = Cell::new(false);
+    bench("drzewo: inny folder", &|| {
+        a.sidebar.mark(if turn.replace(!turn.get()) {
+            &root
+        } else {
+            &project
+        });
+        unsafe {
+            let _ = UpdateWindow(a.sidebar.hwnd);
+        }
     });
-    bench("menu::attach", &|| menu::attach(&a.browser.view().unwrap()));
+    bench("rysowanie listy", &|| {
+        a.list.repaint();
+        unsafe {
+            let _ = UpdateWindow(a.list.hwnd);
+        }
+    });
     bench("layout", &|| a.layout());
     let redraw = |h: HWND| unsafe {
         let _ = RedrawWindow(
@@ -427,11 +409,8 @@ fn speed() -> Result<()> {
     bench("odczyt Ostatnich (watek)", &|| {
         places::recent();
     });
-    drop(a);
-    unsafe {
-        SendMessageW(hwnd, WM_CLOSE, None, None);
-        OleUninitialize();
-    }
+    std::mem::drop(a);
+    finish(hwnd);
     Ok(())
 }
 
@@ -465,14 +444,14 @@ fn visible() -> Result<()> {
     };
     for path in dirs.split('|') {
         for round in 1..=3 {
-            a.browser.open(PC)?;
+            a.list.open(PC);
             let t = Instant::now();
-            pump_until("pause", || t.elapsed() > Duration::from_millis(900));
-            let t = Instant::now();
-            a.browser.open(path)?;
+            pump_until("pause", || t.elapsed() > Duration::from_millis(400));
             let (mut last, mut changes) = (pixels(), Vec::new());
+            let t = Instant::now();
+            a.list.open(path);
             let mut worst = Duration::ZERO;
-            while t.elapsed() < Duration::from_millis(2500) {
+            while t.elapsed() < Duration::from_millis(1200) {
                 let mut msg = MSG::default();
                 let one = Instant::now();
                 while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
@@ -484,17 +463,10 @@ fn visible() -> Result<()> {
                 worst = worst.max(one.elapsed());
                 let now = pixels();
                 if now != last {
-                    changes.push(t.elapsed().as_millis());
+                    changes.push((t.elapsed().as_micros() / 100) as f64 / 10.);
                     last = now;
                 }
                 std::thread::sleep(Duration::from_millis(3));
-            }
-            let mut mode = FOLDERVIEWMODE::default();
-            let mut size = 0;
-            unsafe {
-                a.browser
-                    .folder()?
-                    .GetViewModeAndIconSize(&mut mode, &mut size)?;
             }
             println!(
                 "{} #{round}: pozycji {:?}, blokada {worst:.0?}, zmiany obrazu po ms {changes:?}",
@@ -502,84 +474,263 @@ fn visible() -> Result<()> {
                 count(&a),
             );
         }
-        unsafe {
-            let manager: IColumnManager = a.browser.inner.GetCurrentView()?;
-            let n = manager.GetColumnCount(CM_ENUM_VISIBLE)?;
-            let mut keys = vec![PROPERTYKEY::default(); n as usize];
-            manager.GetColumns(CM_ENUM_VISIBLE, &mut keys)?;
-            let names = keys.iter().map(|key| {
-                let mut info = CM_COLUMNINFO {
-                    cbSize: size_of::<CM_COLUMNINFO>() as u32,
-                    dwMask: CM_MASK_NAME.0 as u32,
-                    ..Default::default()
-                };
-                let _ = manager.GetColumnInfo(key, &mut info);
-                let name = info.wszName;
-                String::from_utf16_lossy(&name[..name.iter().position(|c| *c == 0).unwrap_or(0)])
-            });
-            println!("  kolumny: {:?}", names.collect::<Vec<_>>());
-        }
     }
-    drop(a);
+    std::mem::drop(a);
+    finish(hwnd);
+    Ok(())
+}
+
+// File operations run on a separate window station. It has its own clipboard,
+// so the user's clipboard and screen stay untouched.
+#[test]
+#[ignore = "wymaga EXPLORER_TEST_ROOT z test_workspace.ps1"]
+fn operations() -> Result<()> {
+    use windows::Win32::System::{StationsAndDesktops::*, Threading::*};
+    if std::env::var_os("EXPLORER_TEST_STATION").is_some() {
+        return operations_inside();
+    }
     unsafe {
-        SendMessageW(hwnd, WM_CLOSE, None, None);
-        OleUninitialize();
+        let own = GetProcessWindowStation()?;
+        // Windows picks the name, because only administrators may do it.
+        let station = CreateWindowStationW(None, 0, 0x37f, None)?;
+        let mut name = [0u16; 128];
+        GetUserObjectInformationW(
+            HANDLE(station.0),
+            UOI_NAME,
+            Some(name.as_mut_ptr().cast()),
+            256,
+            None,
+        )?;
+        let name = PCWSTR(name.as_ptr()).to_string().unwrap();
+        SetProcessWindowStation(station)?;
+        let desktop = CreateDesktopW(
+            w!("Default"),
+            None,
+            None,
+            DESKTOP_CONTROL_FLAGS(0),
+            0x1ff,
+            None,
+        )?;
+        SetProcessWindowStation(own)?;
+        std::env::set_var("EXPLORER_TEST_STATION", "1");
+        let program = std::env::current_exe().unwrap();
+        let line = format!(
+            "\"{}\" smoke::operations --ignored --nocapture",
+            program.display()
+        );
+        let mut line: Vec<u16> = line.encode_utf16().chain([0]).collect();
+        let mut place: Vec<u16> = format!("{name}\\Default")
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let start = STARTUPINFOW {
+            cb: size_of::<STARTUPINFOW>() as u32,
+            lpDesktop: PWSTR(place.as_mut_ptr()),
+            ..Default::default()
+        };
+        let mut process = PROCESS_INFORMATION::default();
+        CreateProcessW(
+            None,
+            Some(PWSTR(line.as_mut_ptr())),
+            None,
+            None,
+            true,
+            PROCESS_CREATION_FLAGS(0),
+            None,
+            None,
+            &start,
+            &mut process,
+        )?;
+        let waited = WaitForSingleObject(process.hProcess, 40_000);
+        let mut code = 1;
+        if waited != WAIT_OBJECT_0 {
+            let _ = TerminateProcess(process.hProcess, 1);
+            WaitForSingleObject(process.hProcess, 5_000);
+        }
+        GetExitCodeProcess(process.hProcess, &mut code)?;
+        let _ = CloseDesktop(desktop);
+        assert_eq!(code, 0, "operacje w osobnej stacji okien");
     }
     Ok(())
 }
 
-// Lower bound for a list of our own: read, sort, fill a virtual list and paint.
+fn operations_inside() -> Result<()> {
+    use std::{fs, path::Path};
+    let root = std::env::var("EXPLORER_TEST_ROOT").unwrap();
+    let base = Path::new(&root).join("Operacje");
+    let (from, to) = (base.join("Skąd"), base.join("Dokąd"));
+    fs::create_dir_all(&from).unwrap();
+    fs::create_dir_all(&to).unwrap();
+    for name in ["a.txt", "b.txt", "c.tar.gz", "Zażółć.md"] {
+        fs::write(from.join(name), name).unwrap();
+    }
+    unsafe {
+        OleInitialize(None)?;
+    }
+    let from_text = from.display().to_string();
+    let to_text = to.display().to_string();
+    let hwnd = create(&from_text)?;
+    let a = app().unwrap();
+    pump_until("from", || a.list.path() == from_text && count(&a) == 4);
+    let press = |key, ctrl, shift| assert!(menu::shortcut(&a, key, ctrl, shift, false));
+    let names = || a.list.names();
+
+    a.list.pick(&["b.txt"]);
+    menu::rename(hwnd, &selected(&a), "nowa nazwa.txt")?;
+    a.list.want("nowa nazwa.txt", false);
+    pump_until("renamed", || selected(&a).ends_with("nowa nazwa.txt"));
+    assert_eq!(fs::read(from.join("nowa nazwa.txt")).unwrap(), b"b.txt");
+    assert!(!from.join("b.txt").exists());
+    println!("OK: zmiana nazwy i zaznaczenie po niej");
+
+    // The same rename through the editor of the control.
+    a.list.pick(&["nowa nazwa.txt"]);
+    press(VK_F2, false, false);
+    unsafe {
+        let edit = HWND(SendMessageW(a.list.hwnd, LVM_GETEDITCONTROL, None, None).0 as *mut _);
+        assert_eq!(text(edit), "nowa nazwa.txt");
+        wait(100);
+        // Only the name is selected, so typing keeps the extension.
+        SendMessageW(edit, WM_CHAR, Some(WPARAM('b' as usize)), Some(LPARAM(1)));
+        assert_eq!(text(edit), "b.txt");
+        PostMessageW(
+            Some(edit),
+            WM_KEYDOWN,
+            WPARAM(VK_RETURN.0 as usize),
+            LPARAM(0),
+        )?;
+    }
+    pump_until("edited", || selected(&a).ends_with("b.txt"));
+    press(VK_Z, true, false);
+    pump_until("undone", || names().contains(&"nowa nazwa.txt".into()));
+    menu::rename(
+        hwnd,
+        &from.join("nowa nazwa.txt").display().to_string(),
+        "b.txt",
+    )?;
+    a.list.refresh();
+    println!("OK: Ctrl+Z cofa zmianę nazwy");
+    a.list.pick(&["a.txt"]);
+    wait(200);
+    a.list.pick(&["a.txt"]);
+    press(VK_F2, false, false);
+    unsafe {
+        let edit = HWND(SendMessageW(a.list.hwnd, LVM_GETEDITCONTROL, None, None).0 as *mut _);
+        SendMessageW(edit, WM_CHAR, Some(WPARAM('x' as usize)), Some(LPARAM(1)));
+        PostMessageW(
+            Some(edit),
+            WM_KEYDOWN,
+            WPARAM(VK_ESCAPE.0 as usize),
+            LPARAM(0),
+        )?;
+    }
+    wait(300);
+    assert!(from.join("a.txt").exists());
+    println!("OK: zmiana nazwy w miejscu (F2, Enter, Escape)");
+
+    let start = Instant::now();
+    a.list.select_all();
+    press(VK_C, true, false);
+    println!("   kopiowanie 4 do schowka {:?}", start.elapsed());
+    a.list.open(&to_text);
+    pump_until("to", || a.list.path() == to_text && count(&a) == 0);
+    press(VK_V, true, false);
+    pump_until("pasted", || count(&a) == 4);
+    assert_eq!(fs::read_dir(&from).unwrap().count(), 4);
+    assert_eq!(
+        fs::read(to.join("Zażółć.md")).unwrap(),
+        "Zażółć.md".as_bytes()
+    );
+    println!("OK: Ctrl+C i Ctrl+V");
+
+    menu::remove(hwnd, &[to.join("a.txt").display().to_string()], true, false)?;
+    a.list.refresh();
+    pump_until("erased", || {
+        count(&a) == 3 && !names().contains(&"a.txt".into())
+    });
+    println!("OK: trwałe usunięcie jednego pliku");
+
+    a.list.open(&from_text);
+    pump_until("from again", || {
+        a.list.path() == from_text && count(&a) == 4
+    });
+    a.list.pick(&["a.txt"]);
+    press(VK_X, true, false);
+    a.list.open(&to_text);
+    pump_until("to again", || a.list.path() == to_text);
+    press(VK_V, true, false);
+    pump_until("moved", || count(&a) == 4 && !from.join("a.txt").exists());
+    println!("OK: Ctrl+X i Ctrl+V");
+
+    press(VK_N, true, true);
+    pump_until("new folder", || {
+        selected(&a).ends_with("Nowy folder")
+            && unsafe { SendMessageW(a.list.hwnd, LVM_GETEDITCONTROL, None, None) }.0 != 0
+    });
+    unsafe {
+        SendMessageW(a.list.hwnd, LVM_CANCELEDITLABEL, None, None);
+    }
+    println!("OK: nowy folder z edycją nazwy");
+
+    // Dropping uses the Shell target of the folder, as a real drag does.
+    unsafe {
+        let data = shell::data(&[from.join("c.tar.gz").display().to_string()])?;
+        let inside = to.join("Nowy folder").display().to_string();
+        let target: IDropTarget = shell::background(&inside, hwnd)?;
+        let keys = windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS(9);
+        let mut effect = DROPEFFECT_COPY;
+        target.DragEnter(&data, keys, POINTL::default(), &mut effect)?;
+        effect = DROPEFFECT_COPY;
+        target.Drop(&data, keys, POINTL::default(), &mut effect)?;
+        pump_until("dropped", || {
+            to.join("Nowy folder").join("c.tar.gz").exists()
+        });
+    }
+    println!("OK: upuszczenie na folder");
+
+    a.list.open(&from_text);
+    pump_until("before leaving", || a.list.path() == from_text);
+
+    // The folder on screen disappears together with its content.
+    menu::remove(hwnd, std::slice::from_ref(&from_text), true, false)?;
+    a.list.refresh();
+    pump_until("nearest folder", || {
+        a.list.path() == base.display().to_string()
+    });
+    println!("OK: wyjście z usuniętego folderu");
+    std::mem::drop(a);
+    finish(hwnd);
+    Ok(())
+}
+
+// Thumbnails must arrive and stay correct while the view is scrolled away.
 #[test]
 #[ignore = "pomiar, foldery w EXPLORER_SPEED_DIRS rozdzielone znakiem |"]
-fn own_list() -> Result<()> {
-    use std::os::windows::fs::MetadataExt;
+fn thumbnails() -> Result<()> {
     let dirs = std::env::var("EXPLORER_SPEED_DIRS").unwrap();
+    let path = dirs.split('|').next().unwrap();
     unsafe {
-        InitCommonControls();
-        let list = CreateWindowExW(
-            WINDOW_EX_STYLE(0),
-            WC_LISTVIEWW,
-            None,
-            WS_POPUP | WS_VISIBLE | WINDOW_STYLE(LVS_REPORT | LVS_OWNERDATA),
-            100,
-            100,
-            820,
-            580,
-            None,
-            None,
-            None,
-            None,
-        )?;
-        for path in dirs.split('|') {
-            let mut times = Vec::new();
-            for _ in 0..9 {
-                let t = Instant::now();
-                let mut rows: Vec<_> = std::fs::read_dir(path)
-                    .unwrap()
-                    .flatten()
-                    .filter_map(|e| {
-                        let m = e.metadata().ok()?;
-                        let name = HSTRING::from(e.file_name().as_os_str());
-                        Some((!m.is_dir(), name, m.file_size(), m.last_write_time()))
-                    })
-                    .collect();
-                let read = t.elapsed();
-                rows.sort_by(|a, b| {
-                    a.0.cmp(&b.0)
-                        .then_with(|| StrCmpLogicalW(&a.1, &b.1).cmp(&0))
-                });
-                let sorted = t.elapsed();
-                SendMessageW(list, LVM_SETITEMCOUNT, Some(WPARAM(rows.len())), None);
-                let _ = RedrawWindow(Some(list), None, None, RDW_INVALIDATE | RDW_UPDATENOW);
-                times.push((read, sorted, t.elapsed(), rows.len()));
-            }
-            times.sort_by_key(|t| t.2);
-            println!(
-                "{path}: odczyt, sortowanie, obraz (mediana) {:.1?}",
-                times[4]
-            );
-        }
-        let _ = DestroyWindow(list);
+        OleInitialize(None)?;
     }
+    let hwnd = create(path)?;
+    let a = app().unwrap();
+    pump_until("folder", || a.list.path() == path);
+    let start = Instant::now();
+    a.action(TILES)?;
+    println!("przełączenie widoku {:?}", start.elapsed());
+    pump_until("pictures", || a.list.idle());
+    println!(
+        "miniatury widocznych plików po {:?}, błędów {}",
+        start.elapsed(),
+        a.list.missing()
+    );
+    let start = Instant::now();
+    a.list.repaint();
+    unsafe {
+        let _ = UpdateWindow(a.list.hwnd);
+    }
+    println!("ponowne rysowanie miniatur {:?}", start.elapsed());
+    std::mem::drop(a);
+    finish(hwnd);
     Ok(())
 }

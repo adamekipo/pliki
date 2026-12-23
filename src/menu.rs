@@ -1,5 +1,6 @@
-use crate::{App, app, key_down, places, shell::take_string};
+use crate::{App, places, shell};
 use std::{
+    cell::RefCell,
     path::{Path, PathBuf},
     process::Command,
     sync::OnceLock,
@@ -7,11 +8,9 @@ use std::{
 use windows::{
     Win32::{
         Foundation::*,
-        Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, WIN32_FIND_DATAW},
-        System::Com::*,
-        UI::{Input::KeyboardAndMouse::VK_SHIFT, Shell::*, WindowsAndMessaging::*},
+        UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
-    core::{Error, HRESULT, HSTRING, PCSTR, PCWSTR, Result, s, w},
+    core::{Error, HRESULT, HSTRING, Interface, PCSTR, PCWSTR, PSTR, Result, s, w},
 };
 
 const OPEN: usize = 1;
@@ -27,6 +26,8 @@ const CREATE: usize = 10;
 const ZIP_OPEN: usize = 11;
 const ZIP_ADD: usize = 12;
 const COPY_PATH: usize = 13;
+const UNDO: usize = 14;
+const SELECT_ALL: usize = 15;
 
 fn zip_dir() -> Option<&'static Path> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -60,7 +61,9 @@ impl Popup {
             )
         }
     }
-    fn build(count: i32, directory: bool) -> Result<Self> {
+    // Virtual places list files kept elsewhere, so nothing there can be
+    // renamed, moved or deleted by accident.
+    fn build(count: usize, directory: bool, real: bool) -> Result<Self> {
         let menu = Self(unsafe { CreatePopupMenu()? });
         if count > 0 {
             if count == 1 {
@@ -68,9 +71,11 @@ impl Popup {
                 if !directory {
                     menu.line(OPEN_WITH, "Otwórz za pomocą…")?;
                 }
-                menu.line(RENAME, "Zmień nazwę\tF2")?;
+                if real {
+                    menu.line(RENAME, "Zmień nazwę\tF2")?;
+                }
             }
-            if zip_dir().is_some() {
+            if real && zip_dir().is_some() {
                 let sub = Self(unsafe { CreatePopupMenu()? });
                 if count == 1 {
                     sub.line(ZIP_OPEN, "Otwórz w 7-Zip")?;
@@ -84,14 +89,18 @@ impl Popup {
             }
             menu.line(0, "")?;
             menu.line(COPY, "Kopiuj\tCtrl+C")?;
-            menu.line(CUT, "Wytnij\tCtrl+X")?;
+            if real {
+                menu.line(CUT, "Wytnij\tCtrl+X")?;
+            }
             if count == 1 {
                 menu.line(COPY_PATH, "Kopiuj ścieżkę")?;
             }
             menu.line(0, "")?;
-            menu.line(RECYCLE, "Usuń do Kosza\tDel")?;
-            menu.line(ERASE, "Usuń na stałe…\tShift+Del")?;
-            menu.line(0, "")?;
+            if real {
+                menu.line(RECYCLE, "Usuń do Kosza\tDel")?;
+                menu.line(ERASE, "Usuń na stałe…\tShift+Del")?;
+                menu.line(0, "")?;
+            }
         } else {
             menu.line(CREATE, "Nowy folder\tCtrl+Shift+N")?;
             menu.line(PASTE, "Wklej\tCtrl+V")?;
@@ -103,92 +112,49 @@ impl Popup {
     }
 }
 
-fn invoke(view: &IShellView, background: bool, verb: PCSTR, hwnd: HWND) -> Result<()> {
-    // Do not request handlers or enumerate shell extensions when displaying the menu.
-    unsafe {
-        let ctx: IContextMenu = view.GetItemObject(if background {
-            SVGIO_BACKGROUND
-        } else {
-            SVGIO_SELECTION
-        })?;
-        ctx.InvokeCommand(&CMINVOKECOMMANDINFO {
-            cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32,
-            hwnd,
-            lpVerb: verb,
-            nShow: SW_SHOWNORMAL.0,
-            ..Default::default()
-        })
+pub(crate) fn remove(hwnd: HWND, paths: &[String], permanent: bool, ask: bool) -> Result<()> {
+    if paths.is_empty() {
+        return Ok(());
     }
-}
-
-fn selected_path(items: &IShellItemArray, i: u32) -> Result<String> {
-    unsafe {
-        items
-            .GetItemAt(i)?
-            .GetDisplayName(SIGDN_FILESYSPATH)
-            .map(take_string)
+    if paths.iter().any(|path| Path::new(path).parent().is_none()) {
+        return Err(Error::new(E_ACCESSDENIED, "Nie można usunąć dysku."));
     }
-}
-
-// Use the find data already held by the folder view. Avoid opening a selected
-// network or cloud path to decide which menu entries to display.
-fn is_directory(folder: &IFolderView2) -> Result<bool> {
-    unsafe {
-        let parent: IShellFolder = folder.GetFolder()?;
-        let id = folder.Item(folder.GetSelectedItem(-1)?)?;
-        let mut data = WIN32_FIND_DATAW::default();
-        let result = SHGetDataFromIDListW(
-            &parent,
-            id,
-            SHGDFIL_FINDDATA,
-            (&mut data as *mut WIN32_FIND_DATAW).cast(),
-            size_of::<WIN32_FIND_DATAW>() as i32,
+    let flags = if permanent {
+        let count = paths.len();
+        let names: Vec<_> = paths.iter().take(4).map(|p| places::label(p)).collect();
+        let prompt = format!(
+            "Usunąć na stałe zaznaczone elementy ({count})?\n\n{}{}\n\nTa operacja pomija Kosz.",
+            names.join("\n"),
+            if count > 4 { "\n…" } else { "" }
         );
-        CoTaskMemFree(Some(id.cast()));
-        result?;
-        Ok(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0)
-    }
-}
-
-fn remove(hwnd: HWND, items: &IShellItemArray, permanent: bool) -> Result<()> {
-    unsafe {
-        let count = items.GetCount()?;
-        if count == 0 {
+        if ask
+            && unsafe {
+                MessageBoxW(
+                    Some(hwnd),
+                    &HSTRING::from(prompt),
+                    w!("Trwałe usuwanie"),
+                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+                )
+            } != IDYES
+        {
             return Ok(());
         }
-        let mut names = Vec::new();
-        for i in 0..count {
-            let path = selected_path(items, i)?;
-            if Path::new(&path).parent().is_none() {
-                return Err(Error::new(E_ACCESSDENIED, "Nie można usunąć dysku."));
-            }
-            if i < 4 {
-                names.push(places::label(&path).to_string());
-            }
-        }
-        let flags = if permanent {
-            let prompt = format!(
-                "Usunąć na stałe zaznaczone elementy ({count})?\n\n{}{}\n\nTa operacja pomija Kosz.",
-                names.join("\n"),
-                if count > 4 { "\n…" } else { "" }
-            );
-            if MessageBoxW(
-                Some(hwnd),
-                &HSTRING::from(prompt),
-                w!("Trwałe usuwanie"),
-                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
-            ) != IDYES
-            {
-                return Ok(());
-            }
-            FOF_NOCONFIRMATION
-        } else {
-            FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD | FOF_WANTNUKEWARNING
-        };
-        let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
-        op.SetOwnerWindow(hwnd)?;
-        op.SetOperationFlags(flags)?;
-        op.DeleteItems(items)?;
+        FOF_NOCONFIRMATION
+    } else {
+        FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD | FOF_WANTNUKEWARNING
+    };
+    unsafe {
+        let op = shell::operation(hwnd, flags)?;
+        op.DeleteItems(&shell::items(paths)?)?;
+        op.PerformOperations()
+    }
+}
+
+pub(crate) fn rename(hwnd: HWND, path: &str, name: &str) -> Result<()> {
+    unsafe {
+        let op = shell::operation(hwnd, FOF_ALLOWUNDO | FOFX_ADDUNDORECORD)?;
+        let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path), None)?;
+        op.RenameItem(&item, &HSTRING::from(name), None)?;
         op.PerformOperations()
     }
 }
@@ -210,39 +176,24 @@ pub(crate) fn new_folder(base: &Path) -> std::io::Result<PathBuf> {
     Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
-fn create(app: &App, view: &IShellView, dir: &str) -> Result<()> {
+fn create(app: &App, dir: &str) -> Result<()> {
     let path = new_folder(Path::new(dir)).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
     app.sidebar.refresh(dir);
-    unsafe {
-        let wide = HSTRING::from(path.as_os_str());
-        SHChangeNotify(
-            SHCNE_MKDIR,
-            SHCNF_PATHW | SHCNF_FLUSH,
-            Some(wide.as_ptr().cast()),
-            None,
-        );
-        let mut pidl = std::ptr::null_mut();
-        SHParseDisplayName(&wide, None, &mut pidl, 0, None)?;
-        let flags = SVSI_EDIT.0 | SVSI_DESELECTOTHERS.0 | SVSI_ENSUREVISIBLE.0 | SVSI_FOCUSED.0;
-        let result = view.SelectItem(ILFindLastID(pidl), flags as u32);
-        ILFree(Some(pidl));
-        result
-    }
+    app.list.want(places::label(&path.to_string_lossy()), true);
+    Ok(())
 }
 
-fn archive(items: &IShellItemArray, add: bool) -> Result<()> {
+fn archive(paths: &[String], add: bool) -> Result<()> {
     let Some(dir) = zip_dir() else { return Ok(()) };
-    let path = selected_path(items, 0)?;
+    let path = &paths[0];
     let mut launch = Command::new(dir.join(if add { "7zG.exe" } else { "7zFM.exe" }));
     if add {
         launch
             .arg("a")
             .arg("-ad")
             .arg(format!("{path}.7z"))
-            .arg("--");
-        for i in 0..unsafe { items.GetCount()? } {
-            launch.arg(selected_path(items, i)?);
-        }
+            .arg("--")
+            .args(paths);
     } else {
         launch.arg(path);
     }
@@ -252,161 +203,215 @@ fn archive(items: &IShellItemArray, add: bool) -> Result<()> {
     Ok(())
 }
 
-fn execute(app: &App, view: &IShellView, id: usize, count: i32, dir: &str) -> Result<()> {
+fn execute(app: &App, id: usize) -> Result<()> {
     let hwnd = app.hwnd;
+    let list = &app.list;
+    let dir = list.path();
+    let real = Path::new(&dir).is_absolute();
+    let paths: Vec<_> = list.selected().into_iter().map(|(p, _)| p).collect();
+    let verb = |verb: PCSTR| shell::invoke(&shell::menu(&paths)?, verb, hwnd);
     match id {
-        COPY => invoke(view, false, s!("copy"), hwnd),
-        CUT => invoke(view, false, s!("cut"), hwnd),
-        PASTE => invoke(view, true, s!("paste"), hwnd),
-        PROPERTIES => invoke(view, count == 0, s!("properties"), hwnd),
-        CREATE => create(app, view, dir),
-        COPY_PATH if count == 0 => app.action(crate::COPY),
-        _ => unsafe {
-            let folder = app.browser.folder()?;
-            let items = folder.GetSelection(false)?;
-            if items.GetCount()? as i32 != count || count < 1 {
-                return Ok(());
+        SELECT_ALL => list.select_all(),
+        PROPERTIES if paths.is_empty() && real => {
+            shell::invoke(&shell::menu(&[dir])?, s!("properties"), hwnd)?
+        }
+        COPY_PATH if paths.is_empty() => app.action(crate::COPY)?,
+        PASTE if real => {
+            shell::invoke(&shell::background(&dir, hwnd)?, s!("paste"), hwnd)?;
+            list.changed();
+        }
+        UNDO => {
+            // Undoing other operations belongs to the Windows folder view.
+            let last = list.renamed.take();
+            if let Some((old, new)) = last {
+                rename(hwnd, &new, places::label(&old))?;
+                list.want(places::label(&old), false);
             }
-            match id {
-                RENAME => {
-                    let index = folder.GetSelectedItem(-1)?;
-                    folder.SelectItem(
-                        index,
-                        (SVSI_EDIT.0 | SVSI_FOCUSED.0 | SVSI_ENSUREVISIBLE.0) as u32,
-                    )
-                }
-                RECYCLE | ERASE => remove(hwnd, &items, id == ERASE),
-                ZIP_OPEN | ZIP_ADD => archive(&items, id == ZIP_ADD),
-                OPEN | OPEN_WITH | COPY_PATH => {
-                    let path = selected_path(&items, 0)?;
-                    if id == COPY_PATH {
-                        SetWindowTextW(app.edit, &HSTRING::from(&path))?;
-                        crate::select_all(app.edit);
-                        SendMessageW(app.edit, WM_COPY, None, None);
-                        app.address();
-                        Ok(())
-                    } else if Path::new(&path).is_dir() {
-                        app.browser.open(&path)
-                    } else if id == OPEN_WITH {
-                        let text = HSTRING::from(&path);
-                        SHOpenWithDialog(
-                            Some(hwnd),
-                            &OPENASINFO {
-                                pcszFile: PCWSTR(text.as_ptr()),
-                                pcszClass: PCWSTR::null(),
-                                oaifInFlags: OAIF_EXEC,
-                            },
-                        )
-                    } else {
-                        invoke(view, false, s!("open"), hwnd)
-                    }
-                }
-                _ => Ok(()),
-            }
+        }
+        CREATE if real => create(app, &dir)?,
+        _ if paths.is_empty() => {}
+        OPEN => app.open_files(),
+        COPY => {
+            verb(s!("copy"))?;
+            list.mark_cut(Vec::new());
+        }
+        PROPERTIES if paths.len() > 1 => unsafe {
+            SHMultiFileProperties(&shell::data(&paths)?, 0)?;
         },
+        PROPERTIES => verb(s!("properties"))?,
+        COPY_PATH => unsafe {
+            SetWindowTextW(app.edit, &HSTRING::from(&paths[0]))?;
+            crate::select_all(app.edit);
+            SendMessageW(app.edit, WM_COPY, None, None);
+            app.address();
+        },
+        OPEN_WITH => unsafe {
+            let text = HSTRING::from(&paths[0]);
+            SHOpenWithDialog(
+                Some(hwnd),
+                &OPENASINFO {
+                    pcszFile: PCWSTR(text.as_ptr()),
+                    pcszClass: PCWSTR::null(),
+                    oaifInFlags: OAIF_EXEC,
+                },
+            )?;
+        },
+        _ if !real => {}
+        CUT => {
+            verb(s!("cut"))?;
+            list.mark_cut(paths);
+        }
+        RENAME => list.rename(),
+        RECYCLE | ERASE => {
+            let result = remove(hwnd, &paths, id == ERASE, true);
+            list.changed();
+            result?;
+        }
+        ZIP_OPEN | ZIP_ADD => archive(&paths, id == ZIP_ADD)?,
+        _ => {}
     }
+    Ok(())
+}
+
+fn run(app: &App, id: usize) {
+    if let Err(e) = execute(app, id) {
+        report(app.hwnd, e);
+    }
+}
+pub fn report(hwnd: HWND, error: Error) {
+    // The user closed a system dialog, which needs no comment.
+    let quiet = [
+        HRESULT::from_win32(ERROR_CANCELLED.0),
+        COPYENGINE_E_USER_CANCELLED,
+    ];
+    if !quiet.contains(&error.code()) {
+        unsafe {
+            MessageBoxW(
+                Some(hwnd),
+                &HSTRING::from(error.message()),
+                w!("Pliki"),
+                MB_ICONWARNING,
+            );
+        }
+    }
+}
+
+pub fn shortcut(app: &App, key: VIRTUAL_KEY, ctrl: bool, shift: bool, alt: bool) -> bool {
+    let id = match key {
+        VK_C if ctrl => COPY,
+        VK_X if ctrl => CUT,
+        VK_V if ctrl => PASTE,
+        VK_Z if ctrl => UNDO,
+        VK_A if ctrl => SELECT_ALL,
+        VK_N if ctrl && shift => CREATE,
+        VK_DELETE if shift => ERASE,
+        VK_DELETE => RECYCLE,
+        VK_F2 => RENAME,
+        VK_RETURN if alt => PROPERTIES,
+        _ => return false,
+    };
+    run(app, id);
+    true
 }
 
 #[cfg(test)]
 pub static OPENED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
+pub fn open(app: &App, lp: LPARAM) {
+    if let Err(e) = popup(app, lp) {
+        report(app.hwnd, e);
+    }
+}
+
 fn popup(app: &App, lp: LPARAM) -> Result<()> {
-    let view = app.browser.view()?;
-    let dir = app.browser.nav.borrow().path.clone();
-    let folder = app.browser.folder()?;
-    let count = unsafe { folder.ItemCount(SVGIO_SELECTION)? };
-    let menu = Popup::build(count, count == 1 && is_directory(&folder).unwrap_or(false))?;
+    let dir = app.list.path();
+    let real = Path::new(&dir).is_absolute();
+    let chosen = app.list.selected();
     #[cfg(test)]
     {
-        OPENED.store(count, std::sync::atomic::Ordering::Relaxed);
+        OPENED.store(chosen.len() as i32, std::sync::atomic::Ordering::Relaxed);
         if std::env::var_os("EXPLORER_TEST_ROOT").is_some() {
             return Ok(());
         }
     }
-    let mut point = POINT {
-        x: lp.0 as i16 as i32,
-        y: (lp.0 >> 16) as i16 as i32,
+    if chosen.is_empty() && !real {
+        return Ok(());
+    }
+    let point = if lp.0 == -1 {
+        app.list.anchor()
+    } else {
+        POINT {
+            x: lp.0 as i16 as i32,
+            y: (lp.0 >> 16) as i16 as i32,
+        }
     };
-    unsafe {
-        if lp.0 == -1 {
-            GetCursorPos(&mut point)?;
-        }
-        let cmd = TrackPopupMenu(
-            menu.0,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
-            point.x,
-            point.y,
-            None,
-            app.hwnd,
-            None,
-        )
-        .0;
-        if cmd != 0
-            && view.GetWindow()? == app.browser.view()?.GetWindow()?
-            && dir == app.browser.nav.borrow().path
-        {
-            execute(app, &view, cmd as usize, count, &dir)?;
-        }
+    if crate::key_down(VK_SHIFT) {
+        let paths: Vec<_> = chosen.into_iter().map(|(p, _)| p).collect();
+        return system(app, point, &paths, &dir);
+    }
+    let menu = Popup::build(chosen.len(), chosen.len() == 1 && chosen[0].1, real)?;
+    let id = track(menu.0, point, app.hwnd);
+    if id != 0 && dir == app.list.path() {
+        execute(app, id)?;
     }
     Ok(())
 }
 
-const SUBCLASS: usize = 0x4552;
-
-extern "system" fn intercept(
-    hwnd: HWND,
-    msg: u32,
-    wp: WPARAM,
-    lp: LPARAM,
-    id: usize,
-    _: usize,
-) -> LRESULT {
-    unsafe {
-        if msg == WM_NCDESTROY {
-            let _ = RemoveWindowSubclass(hwnd, Some(intercept), id);
-        }
-        if msg == WM_CONTEXTMENU
-            && !key_down(VK_SHIFT)
-            && let Some(a) = app()
-            && !a.recent.active.get()
-            && Path::new(&a.browser.nav.borrow().path).is_absolute()
-        {
-            if let Err(e) = popup(&a, lp)
-                && e.code() != HRESULT::from_win32(ERROR_CANCELLED.0)
-            {
-                MessageBoxW(
-                    Some(a.hwnd),
-                    &HSTRING::from(e.message()),
-                    w!("Pliki"),
-                    MB_ICONWARNING,
-                );
-            }
-            return LRESULT(0);
-        }
-        DefSubclassProc(hwnd, msg, wp, lp)
-    }
+fn track(menu: HMENU, point: POINT, hwnd: HWND) -> usize {
+    let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON;
+    unsafe { TrackPopupMenu(menu, flags, point.x, point.y, None, hwnd, None).0 as usize }
 }
 
-extern "system" fn attach_child(hwnd: HWND, _: LPARAM) -> windows::core::BOOL {
-    unsafe {
-        let mut buf = [0; 64];
-        let len = GetClassNameW(hwnd, &mut buf);
-        let class = String::from_utf16_lossy(&buf[..len as usize]);
-        if matches!(
-            class.as_str(),
-            "DirectUIHWND" | "SysListView32" | "SHELLDLL_DefView"
-        ) {
-            let _ = SetWindowSubclass(hwnd, Some(intercept), SUBCLASS, 0);
-        }
+thread_local! {
+    // The complete Windows menu draws some of its entries through our window.
+    static SYSTEM: RefCell<Option<IContextMenu3>> = const { RefCell::new(None) };
+}
+pub fn message(msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    if !matches!(
+        msg,
+        WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR
+    ) {
+        return None;
     }
-    TRUE
+    let menu = SYSTEM.with_borrow(Clone::clone)?;
+    let mut result = LRESULT(0);
+    unsafe { menu.HandleMenuMsg2(msg, wp, lp, Some(&mut result)).ok()? };
+    Some(result)
 }
 
-pub fn attach(view: &IShellView) {
+fn system(app: &App, point: POINT, paths: &[String], dir: &str) -> Result<()> {
     unsafe {
-        if let Ok(hwnd) = view.GetWindow() {
-            let _ = SetWindowSubclass(hwnd, Some(intercept), SUBCLASS, 0);
-            let _ = EnumChildWindows(Some(hwnd), Some(attach_child), LPARAM(0));
+        let context: IContextMenu = if paths.is_empty() {
+            shell::background(dir, app.hwnd)?
+        } else {
+            shell::menu(paths)?
+        };
+        let popup = Popup(CreatePopupMenu()?);
+        let flags = CMF_NORMAL | CMF_EXPLORE | CMF_EXTENDEDVERBS | CMF_CANRENAME;
+        context
+            .QueryContextMenu(popup.0, 0, 1, 0x7fff, flags)
+            .ok()?;
+        SYSTEM.set(context.cast().ok());
+        let id = track(popup.0, point, app.hwnd);
+        SYSTEM.set(None);
+        if id == 0 {
+            return Ok(());
         }
+        let mut verb = [0u8; 64];
+        let name = PSTR(verb.as_mut_ptr());
+        let _ = context.GetCommandString(id - 1, GCS_VERBA, None, name, 64);
+        if verb.starts_with(b"rename\0") {
+            app.list.rename();
+            return Ok(());
+        }
+        context.InvokeCommand(&CMINVOKECOMMANDINFO {
+            cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32,
+            hwnd: app.hwnd,
+            lpVerb: PCSTR((id - 1) as *const u8),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        })?;
+        app.list.changed();
+        Ok(())
     }
 }

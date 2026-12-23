@@ -1,0 +1,1435 @@
+// The file list. Folders are read on background threads, rows are drawn here,
+// and Windows Shell is asked only for icons, thumbnails and file operations.
+use crate::{
+    app, client,
+    disk::{self, Entry, PC, RECENT, Sort},
+    menu, shell,
+    theme::{self, Fonts},
+    work::{Found, Key, Need, Picture, Pool},
+};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet, VecDeque},
+    io,
+    path::Path,
+    rc::Rc,
+    sync::{Mutex, mpsc},
+};
+use windows::{
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        Storage::FileSystem::*,
+        System::{DataExchange::GetClipboardSequenceNumber, Ole::*},
+        UI::{Controls::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+    },
+    core::{HSTRING, Interface, PCWSTR, PWSTR, w},
+};
+
+pub const LOADED: u32 = WM_APP + 1;
+pub const FOUND: u32 = WM_APP + 2;
+pub const CHANGED: u32 = WM_APP + 4;
+pub const RENAMED: u32 = WM_APP + 5;
+pub const TIMER: usize = 1;
+const SUBCLASS: usize = 0x4552;
+const ROW: i32 = 26;
+// Folders kept in memory, limited by count and by the number of their files.
+const FOLDERS: usize = 64;
+const FILES: usize = 200_000;
+const PICTURES: usize = 256 << 20;
+
+type Files = Rc<Vec<Entry>>;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum How {
+    New,
+    Back,
+    Next,
+    Refresh,
+    Ahead,
+}
+
+enum Answer {
+    Kinds,
+    Files(u64, String, How, io::Result<Vec<Entry>>),
+    Watching(u64, u32),
+}
+
+pub enum Event {
+    Opened,
+    Failed(String, io::Error),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Column {
+    Name,
+    Time,
+    Kind,
+    Size,
+    Length,
+    Free,
+    Place,
+}
+use Column::*;
+
+fn send(hwnd: HWND, msg: u32, w: usize, l: isize) -> isize {
+    unsafe { SendMessageW(hwnd, msg, Some(WPARAM(w)), Some(LPARAM(l))).0 }
+}
+fn post(hwnd: usize, msg: u32) {
+    unsafe {
+        let _ = PostMessageW(Some(HWND(hwnd as *mut _)), msg, WPARAM(0), LPARAM(0));
+    }
+}
+fn absolute(path: &str) -> bool {
+    Path::new(path).is_absolute()
+}
+
+// Windows reads the picture of an icon only when something draws it, which
+// takes tens of milliseconds. Threads outside the UI force it earlier.
+pub fn load_icon(index: i32) {
+    unsafe {
+        if let Ok(list) = SHGetImageList::<IImageList2>(SHIL_SMALL as i32) {
+            let _ = list.ForceImagePresent(index, ILFIP_ALWAYS);
+        }
+    }
+}
+
+// Icon and type name are the same for every file with a given extension.
+type Kinds = HashMap<String, (i32, String)>;
+static KINDS: Mutex<Option<Kinds>> = Mutex::new(None);
+const FOLDER: &str = r"\";
+// Types learnt at the start, next to folders and files without an extension.
+const COMMON: &str = "txt md pdf png jpg jpeg webp gif svg mp4 mp3 wav zip rar 7z docx xlsx \
+    pptx csv json xml html css js ts php py rs toml yml log ini exe dll sys lnk apk psd bat ps1";
+
+fn kind_name(entry: &Entry) -> String {
+    if entry.folder {
+        FOLDER.into()
+    } else {
+        entry.extension()
+    }
+}
+// Never asks Windows, so drawing does not wait. A type seen for the first time
+// gets a plain icon until its own one arrives.
+fn kind(entry: &Entry) -> (i32, String) {
+    let name = kind_name(entry);
+    let all = KINDS.lock().unwrap();
+    if let Some(known) = all.as_ref().and_then(|all| all.get(&name)) {
+        return known.clone();
+    }
+    let plain = all.as_ref().and_then(|all| all.get("")).map_or(0, |k| k.0);
+    (plain, format!("Plik {}", name.to_uppercase()).trim().into())
+}
+// Learns the types on a background thread and tells whether any was new.
+fn learn(names: impl Iterator<Item = String>) -> bool {
+    let mut any = false;
+    for name in names {
+        let known = |all: &Option<Kinds>| all.as_ref().is_some_and(|all| all.contains_key(&name));
+        if known(&KINDS.lock().unwrap()) {
+            continue;
+        }
+        let (sample, attributes) = if name == FOLDER {
+            ("folder".into(), FILE_ATTRIBUTE_DIRECTORY)
+        } else {
+            (format!("a.{name}"), FILE_ATTRIBUTE_NORMAL)
+        };
+        let mut info = SHFILEINFOW::default();
+        unsafe {
+            SHGetFileInfoW(
+                &HSTRING::from(sample.trim_end_matches('.')),
+                attributes,
+                Some(&mut info),
+                size_of::<SHFILEINFOW>() as u32,
+                SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES,
+            );
+        }
+        load_icon(info.iIcon);
+        let end = info.szTypeName.iter().position(|c| *c == 0).unwrap_or(0);
+        let label = String::from_utf16_lossy(&info.szTypeName[..end]);
+        let mut all = KINDS.lock().unwrap();
+        all.get_or_insert_default()
+            .insert(name, (info.iIcon, label));
+        any = true;
+    }
+    any
+}
+
+// Asks the Shell to report changes made by any program in this folder. Unlike
+// an open directory handle, this does not block removing a USB drive.
+fn watch(window: usize, path: &str) -> u32 {
+    unsafe {
+        let mut id = std::ptr::null_mut();
+        if SHParseDisplayName(&HSTRING::from(path), None, &mut id, 0, None).is_err() {
+            return 0;
+        }
+        let entry = SHChangeNotifyEntry {
+            pidl: id,
+            fRecursive: false.into(),
+        };
+        let sources = SHCNRF_SOURCE(
+            // The old delivery needs a window of the registering thread.
+            SHCNRF_InterruptLevel.0 | SHCNRF_ShellLevel.0 | SHCNRF_NewDelivery.0,
+        );
+        let events = SHCNE_DISKEVENTS.0 as i32;
+        let window = HWND(window as *mut _);
+        let handle = SHChangeNotifyRegister(window, sources, events, CHANGED, 1, &entry);
+        ILFree(Some(id));
+        handle
+    }
+}
+
+fn drop_watch(handle: u32) {
+    if handle != 0 {
+        std::thread::spawn(move || unsafe {
+            let _ = SHChangeNotifyDeregister(handle);
+        });
+    }
+}
+
+pub struct List {
+    pub hwnd: HWND,
+    parent: HWND,
+    dpi: i32,
+    path: RefCell<String>,
+    files: RefCell<Files>,
+    cache: RefCell<Vec<(String, Files)>>,
+    back: RefCell<Vec<String>>,
+    next: RefCell<Vec<String>>,
+    sorts: RefCell<HashMap<String, (Sort, bool)>>,
+    // The newest navigation, and the one already shown from memory.
+    travel: Cell<u64>,
+    shown: Cell<u64>,
+    sender: mpsc::Sender<Answer>,
+    receiver: mpsc::Receiver<Answer>,
+    ahead: mpsc::Sender<String>,
+    columns: RefCell<Vec<Column>>,
+    widths: RefCell<HashMap<Column, i32>>,
+    zoom: Cell<i32>,
+    label: Cell<i32>,
+    spans: RefCell<Vec<i32>>,
+    hover: Cell<i32>,
+    icons: HIMAGELIST,
+    large: Option<IImageList>,
+    link: i32,
+    pool: Pool,
+    results: mpsc::Receiver<(Key, Found)>,
+    asked: RefCell<HashSet<Key>>,
+    known: RefCell<HashMap<Key, Found>>,
+    pictures: RefCell<VecDeque<(Key, usize)>>,
+    picture_bytes: Cell<usize>,
+    // Item to select once it appears, and whether to edit its name then.
+    wanted: RefCell<Option<(String, bool)>>,
+    cut: RefCell<(u32, HashSet<String>)>,
+    watching: Cell<u32>,
+    waiting: Cell<bool>,
+    pub rejected: Cell<bool>,
+    // The last rename as full paths before and after it.
+    pub renamed: RefCell<Option<(String, String)>>,
+    pub dragged: RefCell<Vec<String>>,
+}
+
+impl List {
+    pub fn new(hwnd: HWND, parent: HWND, dpi: i32) -> Self {
+        let (sender, receiver) = mpsc::channel();
+        let (found, results) = mpsc::channel();
+        let (ahead, hints) = mpsc::channel::<String>();
+        let answers = sender.clone();
+        let window = parent.0 as usize;
+        std::thread::spawn(move || {
+            let _com = shell::Com::new();
+            learn(
+                [FOLDER, ""]
+                    .into_iter()
+                    .chain(COMMON.split(' '))
+                    .map(String::from),
+            );
+            if answers.send(Answer::Kinds).is_ok() {
+                post(window, LOADED);
+            }
+            while let Ok(mut path) = hints.recv() {
+                // Only the last pointed folder matters after a quick sweep.
+                while let Ok(newer) = hints.try_recv() {
+                    path = newer;
+                }
+                let root = path.get(..3).unwrap_or_default();
+                if unsafe { GetDriveTypeW(&HSTRING::from(root)) } != 3 {
+                    continue;
+                }
+                let files = disk::read(&path);
+                if answers
+                    .send(Answer::Files(0, path, How::Ahead, files))
+                    .is_err()
+                {
+                    break;
+                }
+                post(window, LOADED);
+            }
+        });
+        let mut info = SHFILEINFOW::default();
+        let (icons, link) = unsafe {
+            let _ = SetWindowTheme(hwnd, w!("Explorer"), PCWSTR::null());
+            let icons = SHGetFileInfoW(
+                w!("folder"),
+                FILE_ATTRIBUTE_DIRECTORY,
+                Some(&mut info),
+                size_of::<SHFILEINFOW>() as u32,
+                SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES,
+            );
+            let link = SHGetIconOverlayIndexW(PCWSTR::null(), IDO_SHGIOI_LINK as i32);
+            let _ = SetWindowSubclass(hwnd, Some(list_proc), SUBCLASS, 0);
+            (HIMAGELIST(icons as isize), link)
+        };
+        send(
+            hwnd,
+            LVM_SETEXTENDEDLISTVIEWSTYLE,
+            0,
+            (LVS_EX_DOUBLEBUFFER | LVS_EX_FULLROWSELECT | LVS_EX_LABELTIP) as isize,
+        );
+        let list = Self {
+            hwnd,
+            parent,
+            dpi,
+            path: RefCell::default(),
+            files: RefCell::default(),
+            cache: RefCell::default(),
+            back: RefCell::default(),
+            next: RefCell::default(),
+            sorts: RefCell::default(),
+            travel: Cell::new(0),
+            shown: Cell::new(0),
+            sender,
+            receiver,
+            ahead,
+            columns: RefCell::default(),
+            widths: RefCell::default(),
+            zoom: Cell::new(0),
+            label: Cell::new(0),
+            spans: RefCell::default(),
+            hover: Cell::new(-1),
+            icons,
+            large: unsafe { SHGetImageList(SHIL_EXTRALARGE as i32) }.ok(),
+            link,
+            pool: Pool::new(parent, FOUND, found),
+            results,
+            asked: RefCell::default(),
+            known: RefCell::default(),
+            pictures: RefCell::default(),
+            picture_bytes: Cell::new(0),
+            wanted: RefCell::default(),
+            cut: RefCell::default(),
+            watching: Cell::new(0),
+            waiting: Cell::new(false),
+            rejected: Cell::new(false),
+            renamed: RefCell::default(),
+            dragged: RefCell::default(),
+        };
+        // An empty image list reserves the row height and the icon space.
+        list.space(LVSIL_SMALL, list.px(24), list.px(ROW));
+        list
+    }
+    fn px(&self, n: i32) -> i32 {
+        n * self.dpi / 96
+    }
+    fn space(&self, kind: u32, width: i32, height: i32) {
+        unsafe {
+            let new = ImageList_Create(width, height, ILC_COLOR32, 1, 1);
+            let old = send(self.hwnd, LVM_SETIMAGELIST, kind as usize, new.0);
+            if old != 0 {
+                let _ = ImageList_Destroy(Some(HIMAGELIST(old)));
+            }
+        }
+    }
+
+    pub fn path(&self) -> String {
+        self.path.borrow().clone()
+    }
+    pub fn zoom(&self) -> i32 {
+        self.zoom.get()
+    }
+    #[cfg(test)]
+    pub fn count(&self) -> usize {
+        self.files.borrow().len()
+    }
+    #[cfg(test)]
+    pub fn targets(&self) -> Vec<String> {
+        self.files.borrow().iter().map(|f| self.full(f)).collect()
+    }
+    #[cfg(test)]
+    pub fn pick(&self, names: &[&str]) {
+        self.state(-1, LVIS_SELECTED.0, 0);
+        for (i, name) in self.names().iter().enumerate() {
+            if names.contains(&name.as_str()) {
+                self.state(i as i32, LVIS_SELECTED.0, LVIS_SELECTED.0);
+            }
+        }
+    }
+    #[cfg(test)]
+    pub fn has_length_column(&self) -> bool {
+        self.columns.borrow().contains(&Length)
+    }
+    #[cfg(test)]
+    pub fn idle(&self) -> bool {
+        let known = self.known.borrow();
+        self.asked
+            .borrow()
+            .iter()
+            .all(|key| known.contains_key(key))
+    }
+    #[cfg(test)]
+    pub fn missing(&self) -> usize {
+        let known = self.known.borrow();
+        known
+            .values()
+            .filter(|f| matches!(f, Found::Nothing))
+            .count()
+    }
+    #[cfg(test)]
+    pub fn names(&self) -> Vec<String> {
+        self.files.borrow().iter().map(|f| f.name.clone()).collect()
+    }
+    fn full(&self, entry: &Entry) -> String {
+        if let Some(path) = &entry.target {
+            return path.clone();
+        }
+        let dir = self.path.borrow();
+        format!(r"{}\{}", dir.trim_end_matches('\\'), entry.name)
+    }
+    fn at(&self, index: i32) -> Option<Entry> {
+        self.files.borrow().get(index as usize).cloned()
+    }
+    fn next_item(&self, from: i32, flags: u32) -> i32 {
+        send(
+            self.hwnd,
+            LVM_GETNEXTITEM,
+            from as isize as usize,
+            flags as isize,
+        ) as i32
+    }
+    pub fn selected(&self) -> Vec<(String, bool)> {
+        let files = self.files.borrow().clone();
+        let mut all = Vec::new();
+        let mut i = self.next_item(-1, LVNI_SELECTED);
+        while let Some(entry) = files.get(i as usize) {
+            all.push((self.full(entry), entry.folder));
+            i = self.next_item(i, LVNI_SELECTED);
+        }
+        all
+    }
+    fn state(&self, index: i32, mask: u32, state: u32) {
+        let item = LVITEMW {
+            stateMask: LIST_VIEW_ITEM_STATE_FLAGS(mask),
+            state: LIST_VIEW_ITEM_STATE_FLAGS(state),
+            ..Default::default()
+        };
+        send(
+            self.hwnd,
+            LVM_SETITEMSTATE,
+            index as isize as usize,
+            &item as *const _ as isize,
+        );
+    }
+    fn select_only(&self, index: i32) {
+        let both = LVIS_SELECTED.0 | LVIS_FOCUSED.0;
+        self.state(-1, both, 0);
+        self.state(index, both, both);
+        send(self.hwnd, LVM_SETSELECTIONMARK, 0, index as isize);
+        send(self.hwnd, LVM_ENSUREVISIBLE, index as usize, 0);
+    }
+    pub fn select_all(&self) {
+        self.state(-1, LVIS_SELECTED.0, LVIS_SELECTED.0);
+    }
+    pub fn rename(&self) {
+        let index = self.next_item(-1, LVNI_SELECTED);
+        if index >= 0 && absolute(&self.path.borrow()) {
+            self.state(index, LVIS_FOCUSED.0, LVIS_FOCUSED.0);
+            send(self.hwnd, LVM_ENSUREVISIBLE, index as usize, 0);
+            send(self.hwnd, LVM_EDITLABELW, index as usize, 0);
+        }
+    }
+    pub fn mark_cut(&self, paths: Vec<String>) {
+        let number = unsafe { GetClipboardSequenceNumber() };
+        *self.cut.borrow_mut() = (number, paths.into_iter().collect());
+        self.repaint();
+    }
+    pub fn repaint(&self) {
+        unsafe {
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
+    // Opening. A folder seen before appears at once, then gets compared with
+    // the disk. Every other folder appears as soon as its thread is done.
+    pub fn open(&self, path: &str) {
+        self.go(path, How::New);
+    }
+    pub fn travel(&self, how: How) {
+        let path = match how {
+            How::Back => self.back.borrow().last().cloned(),
+            _ => self.next.borrow().last().cloned(),
+        };
+        if let Some(path) = path {
+            self.go(&path, how);
+        }
+    }
+    pub fn up(&self) {
+        let path = self.path();
+        if path == PC || path == RECENT {
+            return;
+        }
+        let parent = Path::new(&path).parent().and_then(Path::to_str);
+        self.open(parent.filter(|p| !p.is_empty()).unwrap_or(PC));
+    }
+    fn go(&self, path: &str, how: How) {
+        let id = self.travel.get() + 1;
+        self.travel.set(id);
+        let cached = {
+            let cache = self.cache.borrow();
+            cache
+                .iter()
+                .find(|(p, _)| p == path)
+                .map(|(_, f)| f.clone())
+        };
+        self.read(id, path, how);
+        if let Some(files) = cached {
+            self.shown.set(id);
+            self.arrive(path, files, how);
+            if let Some(app) = app() {
+                app.navigated();
+            }
+        }
+    }
+    // Items must not move under the open name editor.
+    fn editing(&self) -> bool {
+        send(self.hwnd, LVM_GETEDITCONTROL, 0, 0) != 0
+    }
+    pub fn refresh(&self) {
+        if self.editing() {
+            self.changed();
+            return;
+        }
+        let path = self.path();
+        self.read(self.travel.get(), &path, How::Refresh);
+    }
+    // Only the fact of a change matters, but its description must be released.
+    pub fn notified(&self, wp: WPARAM, lp: LPARAM) {
+        unsafe {
+            let lock = SHChangeNotification_Lock(HANDLE(wp.0 as *mut _), lp.0 as u32, None, None);
+            if !lock.is_invalid() {
+                let _ = SHChangeNotification_Unlock(lock);
+            }
+        }
+        self.changed();
+    }
+    pub fn changed(&self) {
+        if !self.waiting.replace(true) {
+            unsafe {
+                SetTimer(Some(self.parent), TIMER, 60, None);
+            }
+        }
+    }
+    pub fn timer(&self) {
+        unsafe {
+            let _ = KillTimer(Some(self.parent), TIMER);
+        }
+        self.waiting.set(false);
+        self.refresh();
+    }
+    fn sort_of(&self, path: &str) -> (Sort, bool) {
+        let sorts = self.sorts.borrow();
+        sorts.get(path).copied().unwrap_or((Sort::Name, false))
+    }
+    fn read(&self, id: u64, path: &str, how: How) {
+        let sender = self.sender.clone();
+        let window = self.parent.0 as usize;
+        let (by, down) = self.sort_of(path);
+        let path = path.to_string();
+        std::thread::spawn(move || {
+            let _com = shell::Com::new();
+            let mut path = path;
+            let mut files = Err(io::ErrorKind::NotFound.into());
+            if let Some(real) = disk::resolve(&path) {
+                path = real;
+                files = disk::read(&path);
+            }
+            if let Ok(files) = &mut files
+                && absolute(&path)
+            {
+                disk::sort(files, by, down);
+            }
+            let mut seen = HashSet::new();
+            let kinds: Vec<_> = files
+                .iter()
+                .flatten()
+                .map(kind_name)
+                .filter(|name| seen.insert(name.clone()))
+                .collect();
+            let watched = files.is_ok() && how != How::Refresh && absolute(&path);
+            if sender
+                .send(Answer::Files(id, path.clone(), how, files))
+                .is_err()
+            {
+                return;
+            }
+            post(window, LOADED);
+            if learn(kinds.into_iter()) && sender.send(Answer::Kinds).is_ok() {
+                post(window, LOADED);
+            }
+            if watched {
+                let handle = watch(window, &path);
+                if handle == 0 {
+                    return;
+                }
+                if sender.send(Answer::Watching(id, handle)).is_ok() {
+                    post(window, LOADED);
+                } else {
+                    unsafe {
+                        let _ = SHChangeNotifyDeregister(handle);
+                    }
+                }
+            }
+        });
+    }
+    // Takes the next finished answer. The caller asks until there is none.
+    pub fn loaded(&self) -> Option<Option<Event>> {
+        let answer = self.receiver.try_recv().ok()?;
+        Some(match answer {
+            Answer::Kinds => {
+                self.repaint();
+                None
+            }
+            Answer::Watching(id, handle) => {
+                if id == self.travel.get() {
+                    drop_watch(self.watching.replace(handle));
+                    // Catches a change made between reading and watching.
+                    self.refresh();
+                } else {
+                    drop_watch(handle);
+                }
+                None
+            }
+            Answer::Files(_, path, How::Ahead, files) => {
+                if let Ok(mut files) = files
+                    && path != *self.path.borrow()
+                {
+                    let (by, down) = self.sort_of(&path);
+                    disk::sort(&mut files, by, down);
+                    self.remember(&path, files.into());
+                }
+                None
+            }
+            Answer::Files(id, path, how, files) => {
+                let update = how == How::Refresh || self.shown.get() == id;
+                if id != self.travel.get() || update && path != *self.path.borrow() {
+                    return Some(None);
+                }
+                match files {
+                    Ok(files) if update => {
+                        self.update(files.into());
+                        None
+                    }
+                    Ok(files) => {
+                        self.arrive(&path, files.into(), how);
+                        Some(Event::Opened)
+                    }
+                    // The displayed folder is gone, so show the nearest one left.
+                    Err(e) if update => {
+                        self.cache.borrow_mut().retain(|(p, _)| *p != path);
+                        if e.kind() == io::ErrorKind::NotFound {
+                            self.up();
+                        }
+                        None
+                    }
+                    Err(e) => Some(Event::Failed(path, e)),
+                }
+            }
+        })
+    }
+    fn remember(&self, path: &str, files: Files) {
+        let mut cache = self.cache.borrow_mut();
+        cache.retain(|(p, _)| p != path);
+        cache.push((path.into(), files));
+        while cache.len() > FOLDERS
+            || cache.len() > 1 && cache.iter().map(|(_, f)| f.len()).sum::<usize>() > FILES
+        {
+            cache.remove(0);
+        }
+    }
+    fn arrive(&self, path: &str, files: Files, how: How) {
+        let old = self.path.replace(path.into());
+        match how {
+            How::Back => {
+                self.back.borrow_mut().pop();
+                self.next.borrow_mut().push(old.clone());
+            }
+            How::Next => {
+                self.next.borrow_mut().pop();
+                self.back.borrow_mut().push(old.clone());
+            }
+            _ if old != path && !old.is_empty() => {
+                self.back.borrow_mut().push(old.clone());
+                self.next.borrow_mut().clear();
+            }
+            _ => {}
+        }
+        drop_watch(self.watching.replace(0));
+        self.pool.forget();
+        self.asked.borrow_mut().clear();
+        self.wanted.take();
+        self.hover.set(-1);
+        self.remember(path, files.clone());
+        let child = files.iter().position(|f| f.folder && self.full(f) == old);
+        self.state(-1, LVIS_SELECTED.0 | LVIS_FOCUSED.0, 0);
+        send(self.hwnd, LVM_SETITEMCOUNT, 0, 0);
+        *self.files.borrow_mut() = files;
+        self.set_columns();
+        send(self.hwnd, LVM_SETITEMCOUNT, self.files.borrow().len(), 0);
+        self.fit();
+        if let Some(child) = child {
+            self.select_only(child as i32);
+        }
+        self.show_now();
+    }
+    // Files first: the rest of the window follows in the same message. Nothing
+    // is painted before this point, so WM_SETREDRAW would only add the cost of
+    // hiding and showing the window.
+    fn show_now(&self) {
+        self.repaint();
+        unsafe {
+            let _ = UpdateWindow(self.hwnd);
+        }
+    }
+    // The folder on screen changed. Keeps the selection and the position.
+    fn update(&self, files: Files) {
+        if self.editing() {
+            self.changed();
+            return;
+        }
+        if **self.files.borrow() != *files {
+            let chosen: HashSet<_> = self.selected().into_iter().map(|(p, _)| p).collect();
+            let focused = self.at(self.next_item(-1, LVNI_FOCUSED));
+            let focused = focused.map(|f| self.full(&f));
+            self.remember(&self.path(), files.clone());
+            self.state(-1, LVIS_SELECTED.0 | LVIS_FOCUSED.0, 0);
+            *self.files.borrow_mut() = files.clone();
+            self.set_columns();
+            send(
+                self.hwnd,
+                LVM_SETITEMCOUNT,
+                files.len(),
+                LVSICF_NOSCROLL as isize,
+            );
+            self.fit();
+            for (i, entry) in files.iter().enumerate() {
+                let path = self.full(entry);
+                if chosen.contains(&path) {
+                    self.state(i as i32, LVIS_SELECTED.0, LVIS_SELECTED.0);
+                }
+                if focused.as_ref() == Some(&path) {
+                    self.state(i as i32, LVIS_FOCUSED.0, LVIS_FOCUSED.0);
+                }
+            }
+            self.show_now();
+        }
+        let wanted = self.wanted.borrow().clone();
+        if let Some((name, edit)) = wanted
+            && let Some(i) = files.iter().position(|f| f.name == name)
+        {
+            self.wanted.take();
+            self.select_only(i as i32);
+            if edit {
+                self.rename();
+            }
+        }
+    }
+    pub fn want(&self, name: &str, edit: bool) {
+        *self.wanted.borrow_mut() = Some((name.into(), edit));
+        self.refresh();
+    }
+
+    // Columns
+    fn wide_column(&self) -> Column {
+        if *self.path.borrow() == RECENT {
+            Place
+        } else {
+            Name
+        }
+    }
+    fn set_columns(&self) {
+        let path = self.path();
+        let mut columns = match path.as_str() {
+            PC => vec![Name, Free, Size],
+            RECENT => vec![Name, Time, Place],
+            _ => vec![Name, Time, Kind, Size],
+        };
+        if absolute(&path) && self.files.borrow().iter().any(Entry::has_length) {
+            columns.push(Length);
+        }
+        let header = HWND(send(self.hwnd, LVM_GETHEADER, 0, 0) as *mut _);
+        if *self.columns.borrow() != columns {
+            // Otherwise the header repaints itself after every single column.
+            send(header, WM_SETREDRAW, 0, 0);
+            for _ in 0..self.columns.borrow().len() {
+                send(self.hwnd, LVM_DELETECOLUMN, 0, 0);
+            }
+            for (i, column) in columns.iter().enumerate() {
+                let (caption, width) = match column {
+                    Name => ("Nazwa", 260),
+                    Time if path == RECENT => ("Ostatnio używane", 150),
+                    Time => ("Data modyfikacji", 140),
+                    Kind => ("Typ", 170),
+                    Size if path == PC => ("Pojemność", 120),
+                    Size => ("Rozmiar", 100),
+                    Length => ("Długość", 80),
+                    Free => ("Wolne miejsce", 120),
+                    Place => ("Lokalizacja", 440),
+                };
+                let text = HSTRING::from(caption);
+                let saved = self.widths.borrow().get(column).copied();
+                let info = LVCOLUMNW {
+                    mask: LVCF_WIDTH | LVCF_TEXT | LVCF_FMT,
+                    fmt: if matches!(column, Size | Length | Free) {
+                        LVCFMT_RIGHT
+                    } else {
+                        LVCFMT_LEFT
+                    },
+                    cx: saved.unwrap_or(self.px(width)),
+                    pszText: PWSTR(text.as_ptr().cast_mut()),
+                    ..Default::default()
+                };
+                send(self.hwnd, LVM_INSERTCOLUMNW, i, &info as *const _ as isize);
+            }
+            *self.columns.borrow_mut() = columns;
+            send(header, WM_SETREDRAW, 1, 0);
+        }
+        let (by, down) = self.sort_of(&path);
+        for (i, column) in self.columns.borrow().iter().enumerate() {
+            let mut item = HDITEMW {
+                mask: HDI_FORMAT,
+                ..Default::default()
+            };
+            send(header, HDM_GETITEMW, i, &mut item as *mut _ as isize);
+            let old = item.fmt;
+            item.fmt.0 &= !(HDF_SORTUP.0 | HDF_SORTDOWN.0);
+            if absolute(&path) && sort_by(*column) == Some(by) {
+                item.fmt.0 |= if down { HDF_SORTDOWN.0 } else { HDF_SORTUP.0 };
+            }
+            if item.fmt != old {
+                send(header, HDM_SETITEMW, i, &item as *const _ as isize);
+            }
+        }
+    }
+    // One column takes the space left by the others, until the user resizes it.
+    pub fn fit(&self) {
+        let wide = self.wide_column();
+        if self.zoom.get() > 0 || self.widths.borrow().contains_key(&wide) {
+            return;
+        }
+        let columns = self.columns.borrow();
+        let Some(index) = columns.iter().position(|c| *c == wide) else {
+            return;
+        };
+        let used: isize = (0..columns.len())
+            .filter(|i| *i != index)
+            .map(|i| send(self.hwnd, LVM_GETCOLUMNWIDTH, i, 0))
+            .sum();
+        let rest = (client(self.hwnd).right - used as i32).max(self.px(180));
+        if send(self.hwnd, LVM_GETCOLUMNWIDTH, index, 0) as i32 != rest {
+            send(self.hwnd, LVM_SETCOLUMNWIDTH, index, rest as isize);
+        }
+    }
+    fn resized(&self, index: i32) {
+        if let Some(column) = self.columns.borrow().get(index as usize) {
+            let width = send(self.hwnd, LVM_GETCOLUMNWIDTH, index as usize, 0);
+            self.widths.borrow_mut().insert(*column, width as i32);
+        }
+        self.fit();
+    }
+    fn sort(&self, index: i32) {
+        let path = self.path();
+        let column = self.columns.borrow().get(index as usize).copied();
+        let Some(by) = column.and_then(sort_by).filter(|_| absolute(&path)) else {
+            return;
+        };
+        let (old, down) = self.sort_of(&path);
+        // Newest and largest first is what the first click is usually for.
+        let down = if old == by {
+            !down
+        } else {
+            matches!(by, Sort::Time | Sort::Size)
+        };
+        self.sorts.borrow_mut().insert(path, (by, down));
+        let mut files = self.files.borrow().clone();
+        disk::sort(Rc::<Vec<Entry>>::make_mut(&mut files), by, down);
+        self.update(files);
+        self.set_columns();
+        send(self.hwnd, LVM_ENSUREVISIBLE, 0, 0);
+    }
+    pub fn set_zoom(&self, size: i32) {
+        self.zoom.set(size);
+        if size > 0 {
+            let size = self.px(size).min(256);
+            self.space(LVSIL_NORMAL, size, size);
+            let spacing = (size + self.px(62)) << 16 | (size + self.px(24)).max(self.px(104));
+            send(self.hwnd, LVM_SETICONSPACING, 0, spacing as isize);
+            send(self.hwnd, LVM_SETVIEW, LV_VIEW_ICON as usize, 0);
+        } else {
+            send(self.hwnd, LVM_SETVIEW, LV_VIEW_DETAILS as usize, 0);
+            self.fit();
+        }
+        let focused = self.next_item(-1, LVNI_FOCUSED);
+        if focused >= 0 {
+            send(self.hwnd, LVM_ENSUREVISIBLE, focused as usize, 0);
+        }
+        self.show_now();
+    }
+
+    // Slow facts about files
+    fn fact(&self, entry: &Entry, path: String, need: Need) -> Key {
+        let key = (path, entry.time, need);
+        if !entry.remote()
+            && !self.known.borrow().contains_key(&key)
+            && self.asked.borrow_mut().insert(key.clone())
+        {
+            self.pool.ask(key.clone());
+        }
+        key
+    }
+    pub fn found(&self) {
+        let mut any = false;
+        while let Ok((key, found)) = self.results.try_recv() {
+            any = true;
+            if let Found::Picture(picture) = &found {
+                let bytes = (picture.width * picture.height * 4) as usize;
+                self.picture_bytes.set(self.picture_bytes.get() + bytes);
+                let mut pictures = self.pictures.borrow_mut();
+                pictures.push_back((key.clone(), bytes));
+                while self.picture_bytes.get() > PICTURES {
+                    let Some((old, bytes)) = pictures.pop_front() else {
+                        break;
+                    };
+                    self.picture_bytes.set(self.picture_bytes.get() - bytes);
+                    self.known.borrow_mut().remove(&old);
+                    self.asked.borrow_mut().remove(&old);
+                }
+            }
+            self.known.borrow_mut().insert(key, found);
+        }
+        if any {
+            self.repaint();
+        }
+    }
+    fn icon(&self, entry: &Entry, path: &str) -> i32 {
+        const OWN: [&str; 7] = ["exe", "lnk", "ico", "url", "scr", "cur", "appref-ms"];
+        let special = FILE_ATTRIBUTE_READONLY.0 | FILE_ATTRIBUTE_SYSTEM.0;
+        let own = if entry.folder {
+            entry.attributes & special != 0 || *self.path.borrow() == PC
+        } else {
+            OWN.contains(&entry.extension().as_str())
+        };
+        if own {
+            let key = self.fact(entry, path.into(), Need::Icon);
+            if let Some(Found::Icon(icon)) = self.known.borrow().get(&key) {
+                return *icon;
+            }
+        }
+        kind(entry).0
+    }
+    fn text(&self, entry: &Entry, column: Column) -> String {
+        match column {
+            Name => entry.name.clone(),
+            Time => disk::date(entry.time),
+            Kind => kind(entry).1,
+            Size if *self.path.borrow() == PC && entry.size > 0 => disk::gigabytes(entry.size),
+            Size if !entry.folder => disk::kilobytes(entry.size),
+            Free if entry.size > 0 => disk::gigabytes(entry.free),
+            Place => {
+                let path = entry.target.as_deref().unwrap_or_default();
+                let parent = Path::new(path).parent().and_then(Path::to_str);
+                parent.unwrap_or_default().into()
+            }
+            Length if entry.has_length() => {
+                let key = self.fact(entry, self.full(entry), Need::Length);
+                match self.known.borrow().get(&key) {
+                    Some(Found::Length(ticks)) => disk::length(*ticks),
+                    _ => String::new(),
+                }
+            }
+            _ => String::new(),
+        }
+    }
+
+    // Drawing
+    fn rect(&self, index: i32, part: u32) -> RECT {
+        // The control reads the requested part from the rectangle itself.
+        let mut rect = RECT {
+            left: part as i32,
+            ..Default::default()
+        };
+        send(
+            self.hwnd,
+            LVM_GETITEMRECT,
+            index as usize,
+            &mut rect as *mut _ as isize,
+        );
+        rect
+    }
+    pub fn draw(&self, event: &NMLVCUSTOMDRAW, fonts: &Fonts) -> u32 {
+        let draw = &event.nmcd;
+        if draw.dwDrawStage == CDDS_PREPAINT {
+            // Asking the control for these costs more than drawing the text,
+            // because it measures the names. Once per frame is enough.
+            if self.zoom.get() == 0 && !self.files.borrow().is_empty() {
+                let row = self.rect(0, LVIR_BOUNDS);
+                self.label.set(self.rect(0, LVIR_LABEL).left - row.left);
+                let widths = (0..self.columns.borrow().len())
+                    .map(|i| send(self.hwnd, LVM_GETCOLUMNWIDTH, i, 0) as i32);
+                *self.spans.borrow_mut() = widths.collect();
+            }
+            return CDRF_NOTIFYITEMDRAW;
+        }
+        let index = draw.dwItemSpec as i32;
+        let Some(entry) = self
+            .at(index)
+            .filter(|_| draw.dwDrawStage == CDDS_ITEMPREPAINT)
+        else {
+            return CDRF_DODEFAULT;
+        };
+        let path = self.full(&entry);
+        let mask = (LVIS_SELECTED.0 | LVIS_FOCUSED.0) as isize;
+        let state = send(self.hwnd, LVM_GETITEMSTATE, index as usize, mask) as u32;
+        let active = unsafe { GetFocus() } == self.hwnd;
+        let back = if state & LVIS_SELECTED.0 != 0 {
+            if active { theme::CHOSEN } else { theme::HOVER }
+        } else if self.hover.get() == index {
+            theme::FROST
+        } else {
+            theme::PAPER
+        };
+        let cut = {
+            let cut = self.cut.borrow();
+            cut.1.contains(&path) && cut.0 == unsafe { GetClipboardSequenceNumber() }
+        };
+        let faint = entry.hidden() || cut;
+        let ring = active && state == LVIS_FOCUSED.0;
+        if self.zoom.get() > 0 {
+            self.draw_tile(draw.hdc, index, &entry, path, back, faint, ring, fonts);
+        } else {
+            self.draw_row(draw.hdc, index, &entry, &path, back, faint, ring, fonts);
+        }
+        CDRF_SKIPDEFAULT
+    }
+    fn plate(&self, dc: HDC, area: &RECT, back: COLORREF, ring: bool) {
+        let radius = self.px(5);
+        if ring {
+            theme::shape(dc, area, radius, theme::ACCENT, theme::PAPER);
+            let inner = theme::inset(*area, self.px(1), self.px(1));
+            theme::shape(dc, &inner, radius - self.px(1), back, theme::ACCENT);
+        } else if back != theme::PAPER {
+            theme::shape(dc, area, radius, back, theme::PAPER);
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn draw_row(
+        &self,
+        dc: HDC,
+        index: i32,
+        entry: &Entry,
+        path: &str,
+        back: COLORREF,
+        faint: bool,
+        ring: bool,
+        fonts: &Fonts,
+    ) {
+        let row = self.rect(index, LVIR_BOUNDS);
+        self.plate(dc, &row, back, ring);
+        let small = self.px(16);
+        let mut style = ILD_TRANSPARENT.0;
+        if faint {
+            style |= ILD_BLEND50.0;
+        }
+        if entry.extension() == "lnk" && self.link > 0 {
+            style |= (self.link as u32) << 8;
+        }
+        unsafe {
+            let _ = ImageList_DrawEx(
+                self.icons,
+                self.icon(entry, path),
+                dc,
+                row.left + self.px(6),
+                (row.top + row.bottom - small) / 2,
+                small,
+                small,
+                COLORREF(CLR_NONE as u32),
+                theme::PAPER,
+                IMAGE_LIST_DRAW_STYLE(style),
+            );
+        }
+        let mut left = row.left;
+        for (column, width) in self.columns.borrow().iter().zip(&*self.spans.borrow()) {
+            let first = *column == Name;
+            let area = RECT {
+                left: if first {
+                    left + self.label.get() + self.px(2)
+                } else {
+                    left + self.px(6)
+                },
+                right: left + width - self.px(6),
+                ..row
+            };
+            let color = if first && !faint {
+                theme::INK
+            } else {
+                theme::MUTED
+            };
+            let align = if matches!(column, Size | Length | Free) {
+                DT_RIGHT
+            } else {
+                DT_LEFT
+            };
+            let text = self.text(entry, *column);
+            theme::label(dc, &text, &area, fonts.tree, color, align);
+            left += width;
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn draw_tile(
+        &self,
+        dc: HDC,
+        index: i32,
+        entry: &Entry,
+        path: String,
+        back: COLORREF,
+        faint: bool,
+        ring: bool,
+        fonts: &Fonts,
+    ) {
+        let size = self.px(self.zoom.get()).min(256);
+        let icon = self.rect(index, LVIR_ICON);
+        let middle = (icon.left + icon.right) / 2;
+        let half = (size / 2 + self.px(8)).max(self.px(48));
+        let top = icon.top + ((icon.bottom - icon.top - size) / 2).max(0);
+        let plate = RECT {
+            left: middle - half,
+            top: icon.top,
+            right: middle + half,
+            bottom: top + size + self.px(42),
+        };
+        self.plate(dc, &plate, back, ring);
+        let key = self.fact(entry, path.clone(), Need::Thumbnail(size));
+        if let Some(Found::Picture(picture)) = self.known.borrow().get(&key) {
+            blit(
+                dc,
+                picture,
+                middle - picture.width / 2,
+                top + (size - picture.height) / 2,
+            );
+        } else {
+            let large = self.px(48).min(size);
+            let list = self.large.as_ref().filter(|_| size >= 48);
+            let list = list.map_or(self.icons, |l| HIMAGELIST(l.as_raw() as isize));
+            let style = if faint { ILD_BLEND50.0 } else { 0 };
+            unsafe {
+                let _ = ImageList_DrawEx(
+                    list,
+                    self.icon(entry, &path),
+                    dc,
+                    middle - large / 2,
+                    top + (size - large) / 2,
+                    large,
+                    large,
+                    COLORREF(CLR_NONE as u32),
+                    theme::PAPER,
+                    IMAGE_LIST_DRAW_STYLE(ILD_TRANSPARENT.0 | style),
+                );
+            }
+        }
+        let mut text: Vec<u16> = entry.name.encode_utf16().collect();
+        let mut area = RECT {
+            left: plate.left + self.px(4),
+            top: top + size + self.px(4),
+            right: plate.right - self.px(4),
+            bottom: plate.bottom - self.px(2),
+        };
+        unsafe {
+            let old = SelectObject(dc, fonts.tree.into());
+            SetTextColor(dc, if faint { theme::MUTED } else { theme::INK });
+            SetBkMode(dc, TRANSPARENT);
+            DrawTextW(
+                dc,
+                &mut text,
+                &mut area,
+                DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX | DT_END_ELLIPSIS,
+            );
+            SelectObject(dc, old);
+        }
+    }
+
+    // Notifications of the control
+    pub fn notify(&self, lp: LPARAM, fonts: &Fonts) -> isize {
+        unsafe {
+            let header = &*(lp.0 as *const NMHDR);
+            match header.code {
+                NM_CUSTOMDRAW => {
+                    return self.draw(&*(lp.0 as *const NMLVCUSTOMDRAW), fonts) as isize;
+                }
+                LVN_GETDISPINFOW => {
+                    let item = &mut (*(lp.0 as *mut NMLVDISPINFOW)).item;
+                    if item.mask.contains(LVIF_TEXT)
+                        && item.cchTextMax > 0
+                        && let Some(entry) = self.at(item.iItem)
+                        && let Some(column) =
+                            self.columns.borrow().get(item.iSubItem as usize).copied()
+                    {
+                        let room = item.cchTextMax as usize;
+                        let output = std::slice::from_raw_parts_mut(item.pszText.0, room);
+                        let text = self.text(&entry, column);
+                        let mut n = 0;
+                        for unit in text.encode_utf16().take(room - 1) {
+                            output[n] = unit;
+                            n += 1;
+                        }
+                        output[n] = 0;
+                    }
+                }
+                LVN_ODFINDITEMW => {
+                    let find = &*(lp.0 as *const NMLVFINDITEMW);
+                    if find.lvfi.flags.0 & (LVFI_STRING.0 | LVFI_PARTIAL.0) == 0 {
+                        return -1;
+                    }
+                    let Ok(typed) = find.lvfi.psz.to_string() else {
+                        return -1;
+                    };
+                    let typed = typed.to_lowercase();
+                    let files = self.files.borrow();
+                    let n = files.len();
+                    let start = find.iStart.max(0) as usize;
+                    return (0..n)
+                        .map(|i| (start + i) % n)
+                        .find(|i| files[*i].name.to_lowercase().starts_with(&typed))
+                        .map_or(-1, |i| i as isize);
+                }
+                LVN_COLUMNCLICK => self.sort((*(lp.0 as *const NMLISTVIEW)).iSubItem),
+                LVN_ITEMCHANGED => {
+                    let change = &*(lp.0 as *const NMLISTVIEW);
+                    if change.uNewState & LVIS_FOCUSED.0 != 0 {
+                        self.look_ahead(change.iItem);
+                    }
+                }
+                LVN_GETEMPTYMARKUP => {
+                    let markup = &mut *(lp.0 as *mut NMLVEMPTYMARKUP);
+                    // Nothing has been read yet, so the folder may not be empty.
+                    if self.path.borrow().is_empty() {
+                        return 0;
+                    }
+                    let text = if *self.path.borrow() == RECENT {
+                        "Nie ma tu jeszcze żadnych plików."
+                    } else {
+                        "Ten folder jest pusty."
+                    };
+                    markup.dwFlags = EMF_CENTERED;
+                    for (i, unit) in text.encode_utf16().chain([0]).enumerate() {
+                        markup.szMarkup[i] = unit;
+                    }
+                    return 1;
+                }
+                LVN_BEGINLABELEDITW => {
+                    let index = (*(lp.0 as *const NMLVDISPINFOW)).item.iItem;
+                    let Some(entry) = self.at(index).filter(|_| absolute(&self.path.borrow()))
+                    else {
+                        return 1;
+                    };
+                    self.rejected.set(false);
+                    let edit = HWND(send(self.hwnd, LVM_GETEDITCONTROL, 0, 0) as *mut _);
+                    let stem = match entry.name.rfind('.') {
+                        Some(dot) if dot > 0 && !entry.folder => &entry.name[..dot],
+                        _ => &entry.name,
+                    };
+                    let end = stem.encode_utf16().count() as isize;
+                    let _ = PostMessageW(Some(edit), EM_SETSEL, WPARAM(0), LPARAM(end));
+                }
+                LVN_ENDLABELEDITW => {
+                    // A virtual list reports no text even after Enter, so take
+                    // it from the editor. Only Escape rejects it.
+                    let index = (*(lp.0 as *const NMLVDISPINFOW)).item.iItem;
+                    let edit = HWND(send(self.hwnd, LVM_GETEDITCONTROL, 0, 0) as *mut _);
+                    let name = crate::text(edit).trim().to_string();
+                    let rejected = self.rejected.replace(false);
+                    if let Some(entry) = self.at(index)
+                        && !rejected
+                        && !name.is_empty()
+                        && name != entry.name
+                    {
+                        // The dialog of a failed rename must not run in here.
+                        let change = Box::new((self.full(&entry), name));
+                        let change = LPARAM(Box::into_raw(change) as isize);
+                        let _ = PostMessageW(Some(self.parent), RENAMED, WPARAM(0), change);
+                    }
+                }
+                LVN_BEGINDRAG | LVN_BEGINRDRAG => self.drag(),
+                _ => {}
+            }
+        }
+        0
+    }
+    // Reads a pointed or focused folder before it gets opened.
+    fn look_ahead(&self, index: i32) {
+        if let Some(entry) = self.at(index)
+            && entry.folder
+            && !entry.remote()
+        {
+            let path = self.full(&entry);
+            if !self.cache.borrow().iter().any(|(p, _)| *p == path) {
+                let _ = self.ahead.send(path);
+            }
+        }
+    }
+    pub fn hit(&self, point: POINT) -> i32 {
+        let mut hit = LVHITTESTINFO {
+            pt: point,
+            ..Default::default()
+        };
+        send(self.hwnd, LVM_HITTEST, 0, &mut hit as *mut _ as isize) as i32
+    }
+    pub fn point_at(&self, index: i32) {
+        let old = self.hover.replace(index);
+        if old != index {
+            for i in [old, index] {
+                if i >= 0 {
+                    send(self.hwnd, LVM_REDRAWITEMS, i as usize, i as isize);
+                }
+            }
+            self.look_ahead(index);
+        }
+    }
+    pub fn folder_at(&self, index: i32) -> Option<String> {
+        self.at(index)
+            .filter(|entry| entry.folder)
+            .map(|entry| self.full(&entry))
+    }
+    // Where to show a menu opened with the keyboard.
+    pub fn anchor(&self) -> POINT {
+        let index = self.next_item(-1, LVNI_SELECTED);
+        let mut point = POINT {
+            x: self.px(40),
+            y: self.px(40),
+        };
+        if index >= 0 {
+            let rect = self.rect(index, LVIR_LABEL);
+            let bottom = client(self.hwnd).bottom;
+            point = POINT {
+                x: rect.left + self.px(12),
+                y: rect.bottom.clamp(self.px(26), bottom.max(self.px(26))),
+            };
+        }
+        unsafe {
+            let _ = ClientToScreen(self.hwnd, &mut point);
+        }
+        point
+    }
+    fn drag(&self) {
+        let paths: Vec<_> = self.selected().into_iter().map(|(p, _)| p).collect();
+        if paths.is_empty() {
+            return;
+        }
+        let Ok(data) = shell::data(&paths) else {
+            return;
+        };
+        *self.dragged.borrow_mut() = paths;
+        unsafe {
+            let effects = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
+            let _ = SHDoDragDrop(Some(self.hwnd), &data, None, effects);
+        }
+        self.dragged.borrow_mut().clear();
+        self.changed();
+    }
+}
+impl Drop for List {
+    fn drop(&mut self) {
+        let handle = self.watching.get();
+        if handle != 0 {
+            unsafe {
+                let _ = SHChangeNotifyDeregister(handle);
+            }
+        }
+    }
+}
+
+fn sort_by(column: Column) -> Option<Sort> {
+    Some(match column {
+        Name => Sort::Name,
+        Time => Sort::Time,
+        Kind => Sort::Kind,
+        Size => Sort::Size,
+        _ => return None,
+    })
+}
+
+fn blit(dc: HDC, picture: &Picture, x: i32, y: i32) {
+    let (w, h) = (picture.width, picture.height);
+    unsafe {
+        let source = CreateCompatibleDC(Some(dc));
+        let old = SelectObject(source, picture.bitmap.into());
+        if picture.alpha {
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+                ..Default::default()
+            };
+            let _ = AlphaBlend(dc, x, y, w, h, source, 0, 0, w, h, blend);
+        } else {
+            let _ = BitBlt(dc, x, y, w, h, Some(source), 0, 0, SRCCOPY);
+        }
+        SelectObject(source, old);
+        let _ = DeleteDC(source);
+    }
+}
+
+extern "system" fn list_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    unsafe {
+        if msg == WM_NCDESTROY {
+            let _ = RemoveWindowSubclass(hwnd, Some(list_proc), id);
+        }
+        let Some(app) = app() else {
+            return DefSubclassProc(hwnd, msg, wp, lp);
+        };
+        let list = &app.list;
+        match msg {
+            WM_MOUSEMOVE => {
+                if list.hover.get() < 0 {
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    let _ = TrackMouseEvent(&mut track);
+                }
+                list.point_at(list.hit(POINT {
+                    x: lp.0 as i16 as i32,
+                    y: (lp.0 >> 16) as i16 as i32,
+                }));
+            }
+            WM_MOUSELEAVE => list.point_at(-1),
+            WM_CONTEXTMENU if wp.0 == hwnd.0 as usize => {
+                menu::open(&app, lp);
+                return LRESULT(0);
+            }
+            WM_NOTIFY if (*(lp.0 as *const NMHDR)).code == HDN_ENDTRACKW => {
+                let index = (*(lp.0 as *const NMHEADERW)).iItem;
+                let result = DefSubclassProc(hwnd, msg, wp, lp);
+                list.resized(index);
+                return result;
+            }
+            _ => {}
+        }
+        DefSubclassProc(hwnd, msg, wp, lp)
+    }
+}
