@@ -22,7 +22,7 @@ Ostatnia aktualizacja: 2026-12-23
 
 ## Otwarte sprawy i następny krok
 
-- Użytkownik ma zainstalować 0.6.0 i sprawdzić Win+E oraz otwieranie folderów z innych programów. Agent nie instalował programu na jego koncie. Nie sprawdzono pełnego odinstalowania z prawdziwego konta.
+- Użytkownik zainstalował 0.6.0 na swoim koncie i potwierdził Win+E (2026-12-23). Nie sprawdzono jeszcze otwierania folderów z innych programów, aktualizacji zainstalowanej wersji ani pełnego odinstalowania z prawdziwego konta.
 - Kosz zostaje bez zmian, użytkownik z niego nie korzysta (decyzja z 2026-12-23). Usuwanie do Kosza 1000 plików luzem trwa ok. 7 s.
 - Plik nie ma podpisu cyfrowego. Skan Defenderem jest czysty, ale braku blokady w przyszłości nie da się zagwarantować bez certyfikatu do podpisywania kodu. Nie dodawać wyjątków w Defenderze.
 - Windows Explorer zostaje dla ikony Explorera na pasku zadań, Kosza, Panelu sterowania, okien „Otwórz/Zapisz” i programów, które uruchamiają `explorer.exe` wprost.

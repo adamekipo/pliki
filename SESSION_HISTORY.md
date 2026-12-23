@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-23 18:35 +0100 — Claude
+<!-- session-id: 4884ff71-510d-4522-bbcb-64bc522037d5 -->
+- Cel: Potwierdzenie instalacji
+- Rezultat: Użytkownik zainstalował 0.6.0, Win+E działa.
+- Zmiany: PROJECT_STATE.md
+- Weryfikacja: Wersja 0.6.0 w rejestrze odinstalowywania, Win+E potwierdził użytkownik.
+- Otwarte / następny krok: Otwieranie folderów z innych programów, aktualizacja i odinstalowanie na prawdziwym koncie.
+
 ## 2026-12-23 18:31 +0100 — Claude
 <!-- session-id: 2c469616-d5e8-4e61-b3d2-f4e2d505740d -->
 - Cel: Szybsze przenoszenie i usuwanie
