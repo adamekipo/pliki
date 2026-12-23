@@ -1,5 +1,6 @@
 use super::*;
 use std::time::{Duration, Instant};
+use windows::Win32::Storage::FileSystem::*;
 
 fn pump_until(label: &str, mut ready: impl FnMut() -> bool) {
     let start = Instant::now();
@@ -890,6 +891,181 @@ fn undo_cases(a: &App, base: &std::path::Path) -> Result<()> {
     assert_eq!(undo().0, None);
     assert_eq!(read(&x), "x");
     println!("OK: cofnięcie przeciągnięcia");
+    Ok(())
+}
+
+// Copying without Windows: content, attributes, collisions and undoing.
+#[test]
+#[ignore = "wymaga EXPLORER_TEST_ROOT z test_workspace.ps1"]
+fn copying() -> Result<()> {
+    use crate::jobs::{Job, Step};
+    use std::fs;
+    let root = std::path::PathBuf::from(std::env::var("EXPLORER_TEST_ROOT").unwrap());
+    unsafe {
+        OleInitialize(None)?;
+    }
+    let text = |p: &std::path::Path| p.display().to_string();
+    let attributes = |p: &std::path::Path| {
+        use std::os::windows::fs::MetadataExt;
+        // Windows marks every copy as not archived yet.
+        fs::metadata(p).unwrap().file_attributes() | FILE_ATTRIBUTE_ARCHIVE.0
+    };
+    let (src, dst) = (root.join("Skąd"), root.join("Dokąd"));
+    let deep = src
+        .join("Album")
+        .join("d".repeat(120))
+        .join("e".repeat(120));
+    let long = std::path::PathBuf::from(disk::wide_path(&text(&deep)));
+    fs::create_dir_all(&long).unwrap();
+    fs::create_dir_all(src.join("Album").join("pusty")).unwrap();
+    fs::create_dir(&dst).unwrap();
+    let album = src.join("Album");
+    for i in 0..1000 {
+        fs::write(album.join(format!("{i}.txt")), format!("treść {i}")).unwrap();
+    }
+    let large: Vec<u8> = (0..40_000_000u32).map(|i| ((i * 7) >> 3) as u8).collect();
+    fs::write(album.join("duży.bin"), &large).unwrap();
+    fs::write(long.join("głęboko.txt"), "głęboko").unwrap();
+    fs::write(album.join("0.txt:Zone.Identifier"), "[ZoneTransfer]").unwrap();
+    fs::write(src.join("sam.txt"), "sam").unwrap();
+    fs::write(src.join("zajęty.txt"), "nowy").unwrap();
+    fs::write(dst.join("zajęty.txt"), "stary").unwrap();
+    for (path, flags) in [
+        (
+            album.join("1.txt"),
+            FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_READONLY.0,
+        ),
+        (album.join("pusty"), FILE_ATTRIBUTE_HIDDEN.0),
+    ] {
+        unsafe {
+            SetFileAttributesW(
+                &HSTRING::from(text(&path)),
+                FILE_FLAGS_AND_ATTRIBUTES(flags),
+            )?;
+        }
+    }
+
+    let start = Instant::now();
+    let done = crate::copy::run(
+        HWND::default(),
+        &[
+            text(&album),
+            text(&src.join("sam.txt")),
+            text(&src.join("zajęty.txt")),
+        ],
+        &text(&dst),
+    );
+    println!("1005 plików i 40 MB: {:?}", start.elapsed());
+    assert!(!done.cancelled && done.failed.is_empty());
+    // A taken name is a question for Windows, so the file stays untouched.
+    assert_eq!(done.left, [text(&src.join("zajęty.txt"))]);
+    assert_eq!(
+        done.created,
+        [text(&dst.join("Album")), text(&dst.join("sam.txt"))]
+    );
+    assert_eq!(fs::read(dst.join("zajęty.txt")).unwrap(), b"stary");
+    let copy = dst.join("Album");
+    assert_eq!(fs::read_dir(&copy).unwrap().count(), 1003);
+    for i in 0..1000 {
+        let name = format!("{i}.txt");
+        assert_eq!(
+            fs::read(copy.join(&name)).unwrap(),
+            format!("treść {i}").as_bytes()
+        );
+    }
+    assert!(fs::read(copy.join("duży.bin")).unwrap() == large);
+    assert_eq!(
+        fs::read(copy.join("0.txt:Zone.Identifier")).unwrap(),
+        b"[ZoneTransfer]"
+    );
+    let time = |p: &std::path::Path| fs::metadata(p).unwrap().modified().unwrap();
+    assert_eq!(time(&copy.join("5.txt")), time(&album.join("5.txt")));
+    for name in ["1.txt", "pusty"] {
+        assert_eq!(attributes(&copy.join(name)), attributes(&album.join(name)));
+    }
+    let far = text(&long).replace("Skąd", "Dokąd");
+    assert_eq!(
+        fs::read_to_string(std::path::Path::new(&far).join("głęboko.txt")).unwrap(),
+        "głęboko"
+    );
+    println!("OK: zawartość, atrybuty, długie ścieżki i zajęte nazwy");
+
+    // A folder never goes into itself, and a link is left to Windows.
+    let done = crate::copy::run(
+        HWND::default(),
+        &[text(&album)],
+        &text(&album.join("pusty")),
+    );
+    assert!(done.created.is_empty() && done.left.len() == 1);
+    println!("OK: folder nie kopiuje się do siebie");
+
+    // Two files of the same name, a locked file and a file that is gone.
+    let other = root.join("Inny");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("sam.txt"), "drugi").unwrap();
+    fs::write(other.join("zamek.txt"), "zamek").unwrap();
+    let lock = {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut options = fs::OpenOptions::new();
+        options
+            .read(true)
+            .share_mode(0)
+            .open(other.join("zamek.txt"))
+            .unwrap()
+    };
+    let target = root.join("Cel 2");
+    fs::create_dir(&target).unwrap();
+    let paths = [
+        src.join("sam.txt"),
+        other.join("sam.txt"),
+        other.join("zamek.txt"),
+        other.join("brak.txt"),
+    ];
+    let done = crate::copy::run(
+        HWND::default(),
+        &paths.each_ref().map(|p| text(p)),
+        &text(&target),
+    );
+    assert_eq!(fs::read(target.join("sam.txt")).unwrap(), b"sam");
+    assert_eq!(
+        done.left,
+        [text(&other.join("sam.txt")), text(&other.join("brak.txt"))]
+    );
+    assert_eq!(
+        done.failed,
+        [(text(&other.join("zamek.txt")), text(&target))]
+    );
+    assert!(!target.join("zamek.txt").exists());
+    std::mem::drop(lock);
+    println!("OK: powtórzona nazwa, zablokowany i brakujący plik trafiają do Windows");
+
+    // Together with Windows: one record covers both parts.
+    // Paths too long for the Recycle Bin would make it ask first.
+    fs::remove_dir_all(long.parent().unwrap()).unwrap();
+    let target = root.join("Cel 3");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("sam.txt"), "stary").unwrap();
+    let paths = vec![text(&album), text(&src.join("sam.txt"))];
+    let dir = text(&target);
+    let start = Instant::now();
+    let done = jobs::perform(HWND::default(), Job::Copy { paths, dir }, 0);
+    println!("z jednym konfliktem: {:?}", start.elapsed());
+    done.result?;
+    let record = done.record.unwrap();
+    assert!(record.lost.is_some());
+    assert!(matches!(&record.steps[..], [Step::Created(p)] if *p == text(&target.join("Album"))));
+    assert_eq!(fs::read(target.join("sam.txt")).unwrap(), b"sam");
+    jobs::perform(HWND::default(), Job::Undo(record), 0);
+    assert!(!target.join("Album").exists() && target.join("sam.txt").exists());
+    assert!(album.join("999.txt").exists());
+    println!("OK: konflikt rozstrzyga Windows, cofnięcie usuwa tylko kopie");
+
+    // The workspace is removed by a script that knows no long paths.
+    fs::remove_dir_all(disk::wide_path(&text(&src))).unwrap();
+    fs::remove_dir_all(disk::wide_path(&text(&dst))).unwrap();
+    unsafe {
+        OleUninitialize();
+    }
     Ok(())
 }
 

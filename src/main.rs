@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod copy;
 mod disk;
 mod drop;
 mod jobs;

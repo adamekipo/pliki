@@ -1,6 +1,6 @@
 // Copying, moving, deleting and undoing. The work runs on its own thread, so
 // the window stays free, and every finished step is noted for Ctrl+Z.
-use crate::{places, shell};
+use crate::{copy, places, shell};
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -11,7 +11,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Storage::FileSystem::*,
-        System::{DataExchange::*, Memory::*, Ole::*},
+        System::{DataExchange::*, Memory::*, Ole::*, Threading::GetCurrentThreadId},
         UI::{Shell::*, WindowsAndMessaging::*},
     },
     core::{Error, HRESULT, HSTRING, PCWSTR, Ref, Result, implement, w},
@@ -342,6 +342,25 @@ pub fn perform(hwnd: HWND, job: Job, ticket: usize) -> Done {
         Job::Delete { permanent, .. } => (Kind::Delete, "usuwanie", *permanent),
     };
     let notes = Rc::<RefCell<Notes>>::default();
+    // On the thread of the window Windows does it all, because it keeps the
+    // window alive meanwhile.
+    let own = unsafe { GetWindowThreadProcessId(hwnd, None) == GetCurrentThreadId() };
+    let (mut job, mut failed) = (job, Vec::new());
+    let mut result = Ok(());
+    let mut remains = true;
+    if let Job::Copy { paths, dir } = &mut job
+        && !own
+    {
+        let done = copy::run(hwnd, paths, dir);
+        let steps = done.created.into_iter().map(Step::Created);
+        notes.borrow_mut().steps.extend(steps);
+        remains = !done.cancelled && (!done.left.is_empty() || !done.failed.is_empty());
+        if done.cancelled {
+            result = Err(COPYENGINE_E_USER_CANCELLED.into());
+        }
+        *paths = done.left;
+        failed = done.failed;
+    }
     let work = || -> Result<()> {
         let mut flags = match &job {
             Job::Delete { permanent, .. } if *permanent => FOF_NOCONFIRMATION,
@@ -364,7 +383,14 @@ pub fn perform(hwnd: HWND, job: Job, ticket: usize) -> Done {
             .into();
             op.Advise(&sink)?;
             match &job {
-                Job::Copy { paths, dir } => op.CopyItems(&shell::items(paths)?, &item(dir)?)?,
+                Job::Copy { paths, dir } => {
+                    if !paths.is_empty() {
+                        op.CopyItems(&shell::items(paths)?, &item(dir)?)?;
+                    }
+                    for (file, dir) in &failed {
+                        op.CopyItem(&item(file)?, &item(dir)?, None, None)?;
+                    }
+                }
                 Job::Move { paths, dir } => op.MoveItems(&shell::items(paths)?, &item(dir)?)?,
                 Job::Delete { paths, .. } => op.DeleteItems(&shell::items(paths)?)?,
                 Job::Undo(_) => {}
@@ -372,7 +398,9 @@ pub fn perform(hwnd: HWND, job: Job, ticket: usize) -> Done {
             finish(&op)
         }
     };
-    let result = work();
+    if remains {
+        result = work();
+    }
     // Also after a cancelled operation, because a part of it was done.
     let notes = notes.take();
     let steps = outermost(notes.steps);
