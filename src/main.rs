@@ -39,6 +39,7 @@ const MAXIMIZE: usize = 121;
 const CLOSE: usize = 122;
 const COPIED_TIMER: usize = 3;
 const OPEN_RECENT: u32 = WM_APP + 5;
+const MEDIA_FOUND: u32 = WM_APP + 7;
 // Identifier, icon in Segoe MDL2 Assets, tooltip and accessible name.
 const BUTTONS: [(usize, &str, &str); 12] = [
     (BACK, "\u{e72b}", "Wstecz (Alt+←)"),
@@ -81,6 +82,7 @@ struct App {
     sidebar: Sidebar,
     recent: recent::Recent,
     browser: Browser,
+    recorder: places::Recorder,
     zoom: Cell<i32>,
     hover: Cell<usize>,
     copied: Cell<bool>,
@@ -274,6 +276,7 @@ impl App {
                 sidebar,
                 recent,
                 browser,
+                recorder: places::Recorder::new(),
                 zoom: Cell::new(0),
                 hover: Cell::new(0),
                 copied: Cell::new(false),
@@ -396,9 +399,12 @@ impl App {
             let mut ps = PAINTSTRUCT::default();
             let screen = BeginPaint(self.hwnd, &mut ps);
             let all = client(self.hwnd);
+            let dirty = ps.rcPaint;
+            let (w, h) = (dirty.right - dirty.left, dirty.bottom - dirty.top);
             let dc = CreateCompatibleDC(Some(screen));
-            let bitmap = CreateCompatibleBitmap(screen, all.right.max(1), all.bottom.max(1));
+            let bitmap = CreateCompatibleBitmap(screen, w.max(1), h.max(1));
             let old = SelectObject(dc, bitmap.into());
+            let _ = SetViewportOrgEx(dc, -dirty.left, -dirty.top, None);
             let a = self.areas();
             theme::fill(dc, &all, theme::FROST);
             // The list is a square child window, so it sits inside a rounded card.
@@ -441,7 +447,8 @@ impl App {
             }
             theme::round(dc, &a.view, radius, theme::PAPER);
             theme::round(dc, &a.size, radius, theme::PAPER);
-            let _ = BitBlt(screen, 0, 0, all.right, all.bottom, Some(dc), 0, 0, SRCCOPY);
+            let (x, y) = (dirty.left, dirty.top);
+            let _ = BitBlt(screen, x, y, w, h, Some(dc), x, y, SRCCOPY);
             SelectObject(dc, old);
             let _ = DeleteObject(bitmap.into());
             let _ = DeleteDC(dc);
@@ -594,18 +601,35 @@ impl App {
             }
         }
     }
+    // The length column makes the Shell list the folder again, which is visible
+    // as a flash. Ask for it only where some file can have a length.
+    fn find_media(&self) {
+        let path = self.browser.nav.borrow().path.clone();
+        if !std::path::Path::new(&path).is_absolute() {
+            return;
+        }
+        let window = self.hwnd.0 as usize;
+        std::thread::spawn(move || {
+            if places::has_media(&path) {
+                let path = Box::into_raw(Box::new(path));
+                unsafe {
+                    let window = Some(HWND(window as *mut _));
+                    if PostMessageW(window, MEDIA_FOUND, WPARAM(0), LPARAM(path as isize)).is_err()
+                    {
+                        drop(Box::from_raw(path));
+                    }
+                }
+            }
+        });
+    }
     fn navigated(&self) {
         self.recent.hide();
-        places::record(&self.browser.nav.borrow().path);
+        self.recorder.later(&self.browser.nav.borrow().path);
         self.address();
         if self.zoom.get() > 0 {
             let _ = self.browser.set_size(self.zoom.get());
         } else {
-            // Changing columns causes another enumeration. Coalesce rapid folder
-            // changes and let the first rows paint before requesting metadata.
-            unsafe {
-                SetTimer(Some(self.hwnd), 1, 550, None);
-            }
+            self.find_media();
         }
         self.focus_list();
         if let Ok(view) = self.browser.view() {
@@ -691,7 +715,7 @@ impl App {
                 };
                 self.browser.set_size(size)?;
                 if size == 0 {
-                    let _ = self.browser.show_duration();
+                    self.find_media();
                 }
                 self.zoom.set(size);
                 for button in [DETAILS, TILES] {
@@ -934,9 +958,12 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     return LRESULT(1);
                 }
                 WM_SIZE if wp.0 != SIZE_MINIMIZED as usize => app.layout(),
-                WM_TIMER if wp.0 == 1 => {
-                    let _ = KillTimer(Some(hwnd), 1);
-                    if app.zoom.get() == 0 && !app.recent.active.get() {
+                MEDIA_FOUND => {
+                    let path = Box::from_raw(lp.0 as *mut String);
+                    if app.zoom.get() == 0
+                        && !app.recent.active.get()
+                        && *path == app.browser.nav.borrow().path
+                    {
                         let _ = app.browser.show_duration();
                     }
                 }

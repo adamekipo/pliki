@@ -5,6 +5,8 @@ use std::{
     collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
+    sync::mpsc::{Sender, channel},
+    thread::JoinHandle,
     time::SystemTime,
 };
 use windows::{
@@ -86,6 +88,46 @@ pub fn record(path: &str) {
     if let Ok(bytes) = serde_json::to_vec(&newest(visits)) {
         let _ = save("visits.json", &bytes);
     }
+}
+
+// Saves visits off the UI thread. Dropping it waits for the pending writes.
+pub struct Recorder(Option<Sender<String>>, Option<JoinHandle<()>>);
+impl Recorder {
+    pub fn new() -> Self {
+        let (sender, paths) = channel::<String>();
+        let thread = std::thread::spawn(move || paths.iter().for_each(|path| record(&path)));
+        Self(Some(sender), Some(thread))
+    }
+    pub fn later(&self, path: &str) {
+        if let Some(sender) = &self.0 {
+            let _ = sender.send(path.into());
+        }
+    }
+}
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        self.0.take();
+        if let Some(thread) = self.1.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+// Only names are read, so even thousands of files take a few milliseconds.
+pub fn has_media(folder: &str) -> bool {
+    const MEDIA: [&str; 22] = [
+        "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma", "aiff", "mid", "mp4", "mkv",
+        "avi", "mov", "wmv", "webm", "m4v", "mpg", "mpeg", "ts", "mts", "3gp",
+    ];
+    fs::read_dir(folder).is_ok_and(|files| {
+        files.flatten().any(|file| {
+            let name = file.file_name();
+            Path::new(&name)
+                .extension()
+                .and_then(|v| v.to_str())
+                .is_some_and(|v| MEDIA.iter().any(|m| v.eq_ignore_ascii_case(m)))
+        })
+    })
 }
 
 #[cfg(not(test))]

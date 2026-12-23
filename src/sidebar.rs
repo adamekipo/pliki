@@ -259,7 +259,14 @@ impl Sidebar {
         };
         let area = column(icon_left, px(18));
         if icon.is_empty() {
-            theme::folder(dc, &area, dpi, icon_color);
+            let back = if selected {
+                theme::PAPER
+            } else if has(CDIS_HOT) {
+                theme::HOVER
+            } else {
+                theme::FROST
+            };
+            theme::folder(dc, &area, dpi, icon_color, back);
         } else {
             theme::label(dc, icon, &area, fonts.icon, icon_color, DT_CENTER);
         }

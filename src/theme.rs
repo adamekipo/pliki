@@ -1,4 +1,5 @@
 // Palette, fonts and the few drawing primitives shared by all custom-drawn parts.
+use std::cell::RefCell;
 use windows::{
     Win32::{
         Foundation::*,
@@ -169,23 +170,39 @@ pub fn label(
     }
 }
 
+thread_local! {
+    // One small picture per color pair. Starting GDI+ for every row is slow.
+    static FOLDERS: RefCell<Vec<(u32, u32, HDC)>> = const { RefCell::new(Vec::new()) };
+}
+
 // The folder in Segoe MDL2 Assets reads as a sheet of paper at this size.
-pub fn folder(dc: HDC, area: &RECT, dpi: i32, color: COLORREF) {
+pub fn folder(dc: HDC, area: &RECT, dpi: i32, color: COLORREF, back: COLORREF) {
     let px = |n: i32| n * dpi / 96;
-    let left = (area.left + area.right - px(16)) / 2;
-    let top = (area.top + area.bottom - px(13)) / 2;
-    let tab = RECT {
-        left,
-        top,
-        right: left + px(8),
-        bottom: top + px(7),
-    };
-    let body = RECT {
-        left,
-        top: top + px(2),
-        right: left + px(16),
-        bottom: top + px(13),
-    };
-    round(dc, &tab, px(2), color);
-    round(dc, &body, px(2), color);
+    let (w, h) = (px(16), px(13));
+    let cached = FOLDERS.with_borrow_mut(|all| {
+        if let Some((.., picture)) = all.iter().find(|(c, b, _)| (*c, *b) == (color.0, back.0)) {
+            return *picture;
+        }
+        let rect = |top, right, bottom| RECT {
+            left: 0,
+            top,
+            right,
+            bottom,
+        };
+        let picture = unsafe {
+            let picture = CreateCompatibleDC(Some(dc));
+            SelectObject(picture, CreateCompatibleBitmap(dc, w, h).into());
+            picture
+        };
+        fill(picture, &rect(0, w, h), back);
+        round(picture, &rect(0, px(8), px(7)), px(2), color);
+        round(picture, &rect(px(2), w, h), px(2), color);
+        all.push((color.0, back.0, picture));
+        picture
+    });
+    let left = (area.left + area.right - w) / 2;
+    let top = (area.top + area.bottom - h) / 2;
+    unsafe {
+        let _ = BitBlt(dc, left, top, w, h, Some(cached), 0, 0, SRCCOPY);
+    }
 }

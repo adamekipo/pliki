@@ -106,13 +106,26 @@ fn navigation() -> Result<()> {
                 .GetViewModeAndIconSize(&mut mode, &mut size)?;
         }
         assert_eq!(mode, FVM_DETAILS);
-        unsafe {
+        let has_length = || unsafe {
             let manager: IColumnManager = a.browser.inner.GetCurrentView()?;
             let n = manager.GetColumnCount(CM_ENUM_VISIBLE)?;
             let mut keys = vec![PROPERTYKEY::default(); n as usize];
             manager.GetColumns(CM_ENUM_VISIBLE, &mut keys)?;
-            assert!(keys.contains(&windows::Win32::Storage::EnhancedStorage::PKEY_Media_Duration));
-        }
+            Result::Ok(
+                keys.contains(&windows::Win32::Storage::EnhancedStorage::PKEY_Media_Duration),
+            )
+        };
+        assert!(!has_length()?, "bez plików multimedialnych");
+        let media = std::path::Path::new(&root).join("Nagrania");
+        std::fs::create_dir(&media).unwrap();
+        std::fs::write(media.join("test.MP3"), "").unwrap();
+        let media = media.display().to_string();
+        a.browser.open(&media)?;
+        pump_until("length column", || {
+            at(&media) && has_length().unwrap_or(false)
+        });
+        a.browser.open(&root)?;
+        pump_until("root again", || at(&root) && count(&a).unwrap_or(0) >= 5);
         println!("OK: miniatury i szczegóły");
         let folder = a.browser.folder()?;
         assert!((0..count(&a).unwrap()).any(|i| unsafe {
@@ -207,7 +220,9 @@ fn navigation() -> Result<()> {
             a.recent.selected() == Some((doc.clone(), false))
         });
         assert_eq!(text(a.edit), sidebar::RECENT);
-        assert!(places::recent().iter().any(|r| r.path == empty && r.folder));
+        pump_until("saved visit", || {
+            places::recent().iter().any(|r| r.path == empty && r.folder)
+        });
         a.action(BACK)?;
         assert!(at(&empty));
         println!("OK: skrót Windows i lokalne foldery w Ostatnich");
@@ -301,5 +316,270 @@ fn check_menu(a: &App, count: i32) -> Result<()> {
         );
     }
     assert_eq!(menu::OPENED.load(Ordering::Relaxed), count);
+    Ok(())
+}
+
+// Timings of the UI thread. Every blocked millisecond here is felt by the user.
+#[test]
+#[ignore = "pomiar, wymaga EXPLORER_TEST_ROOT z test_workspace.ps1 -Large"]
+fn speed() -> Result<()> {
+    let root = std::env::var("EXPLORER_TEST_ROOT").unwrap();
+    let empty = format!(r"{root}\Pusty folder");
+    let large = format!(r"{root}\5000 plikow");
+    let project = std::env::current_dir().unwrap().display().to_string();
+    let median = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        (v[v.len() / 2], v[v.len() - 1])
+    };
+    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.;
+    unsafe {
+        OleInitialize(None)?;
+    }
+    let start = Instant::now();
+    let hwnd = create(PC)?;
+    println!("create {:.1} ms", ms(start));
+    let a = app().unwrap();
+    pump_until("computer", || !text(a.edit).is_empty());
+    println!("start do pierwszego widoku {:.1} ms", ms(start));
+    let settle = |time: u64| {
+        let t = Instant::now();
+        pump_until("settle", || t.elapsed() > Duration::from_millis(time));
+    };
+    settle(900);
+    for path in [&root, &empty, &project, &large] {
+        let (mut call, mut total, mut block) = (vec![], vec![], vec![]);
+        for _ in 0..7 {
+            a.browser.open(if path == &root { &empty } else { &root })?;
+            settle(150);
+            let t = Instant::now();
+            a.browser.open(path)?;
+            call.push(ms(t));
+            // The longest single message is the longest freeze.
+            let mut worst = 0f64;
+            while text(a.edit) != *path || t.elapsed() < Duration::from_millis(700) {
+                let mut msg = MSG::default();
+                if unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                    let one = Instant::now();
+                    dispatch(&msg);
+                    worst = worst.max(ms(one));
+                    if text(a.edit) == *path && total.len() < call.len() {
+                        total.push(ms(t));
+                    }
+                } else {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+            block.push(worst);
+        }
+        println!(
+            "{:14} open {:6.1?}  gotowe {:6.1?}  najdluzsza blokada {:6.1?}",
+            places::label(path),
+            median(call),
+            median(total),
+            median(block)
+        );
+    }
+    let bench = |name: &str, run: &dyn Fn()| {
+        let v = (0..15)
+            .map(|_| {
+                let t = Instant::now();
+                run();
+                ms(t)
+            })
+            .collect();
+        println!("  {name:22} {:.2?} ms (mediana, max)", median(v));
+    };
+    a.browser.open(&project)?;
+    settle(900);
+    bench("zapis historii", &|| a.recorder.later(&project));
+    bench("address", &|| a.address());
+    bench("sidebar.mark", &|| a.sidebar.mark(&project));
+    bench("show_duration", &|| {
+        let _ = a.browser.show_duration();
+    });
+    bench("menu::attach", &|| menu::attach(&a.browser.view().unwrap()));
+    bench("layout", &|| a.layout());
+    let redraw = |h: HWND| unsafe {
+        let _ = RedrawWindow(
+            Some(h),
+            None,
+            None,
+            RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN,
+        );
+    };
+    bench("rysowanie okna", &|| redraw(hwnd));
+    bench("rysowanie drzewa", &|| redraw(a.sidebar.hwnd));
+    bench("rysowanie przycisku", &|| redraw(a.button(DETAILS)));
+    let wide = Cell::new(0);
+    bench("zmiana rozmiaru", &|| unsafe {
+        wide.set(wide.get() ^ 40);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            1000 + wide.get(),
+            700,
+            SWP_NOMOVE | SWP_NOZORDER,
+        );
+        let _ = RedrawWindow(Some(hwnd), None, None, RDW_UPDATENOW | RDW_ALLCHILDREN);
+    });
+    bench("odczyt Ostatnich (watek)", &|| {
+        places::recent();
+    });
+    drop(a);
+    unsafe {
+        SendMessageW(hwnd, WM_CLOSE, None, None);
+        OleUninitialize();
+    }
+    Ok(())
+}
+
+// What the eye sees: samples the pixels of the list after opening a folder.
+// Reports when the first content appears and when the picture stops changing.
+#[test]
+#[ignore = "pomiar, foldery w EXPLORER_SPEED_DIRS rozdzielone znakiem |"]
+fn visible() -> Result<()> {
+    let dirs = std::env::var("EXPLORER_SPEED_DIRS").unwrap();
+    unsafe {
+        OleInitialize(None)?;
+    }
+    let hwnd = create(PC)?;
+    let a = app().unwrap();
+    pump_until("computer", || !text(a.edit).is_empty());
+    let pixels = || unsafe {
+        let pane = App::pane(hwnd, a.dpi);
+        let (w, h) = (pane.right - pane.left, pane.bottom - pane.top);
+        let source = GetDC(Some(hwnd));
+        let dc = CreateCompatibleDC(Some(source));
+        let bitmap = CreateCompatibleBitmap(source, w, h);
+        let old = SelectObject(dc, bitmap.into());
+        let _ = BitBlt(dc, 0, 0, w, h, Some(source), pane.left, pane.top, SRCCOPY);
+        let mut data = vec![0u32; (w * h) as usize];
+        GetBitmapBits(bitmap, w * h * 4, data.as_mut_ptr().cast());
+        SelectObject(dc, old);
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(dc);
+        ReleaseDC(Some(hwnd), source);
+        data
+    };
+    for path in dirs.split('|') {
+        for round in 1..=3 {
+            a.browser.open(PC)?;
+            let t = Instant::now();
+            pump_until("pause", || t.elapsed() > Duration::from_millis(900));
+            let t = Instant::now();
+            a.browser.open(path)?;
+            let (mut last, mut changes) = (pixels(), Vec::new());
+            let mut worst = Duration::ZERO;
+            while t.elapsed() < Duration::from_millis(2500) {
+                let mut msg = MSG::default();
+                let one = Instant::now();
+                while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                    dispatch(&msg);
+                    if one.elapsed() > Duration::from_millis(8) {
+                        break;
+                    }
+                }
+                worst = worst.max(one.elapsed());
+                let now = pixels();
+                if now != last {
+                    changes.push(t.elapsed().as_millis());
+                    last = now;
+                }
+                std::thread::sleep(Duration::from_millis(3));
+            }
+            let mut mode = FOLDERVIEWMODE::default();
+            let mut size = 0;
+            unsafe {
+                a.browser
+                    .folder()?
+                    .GetViewModeAndIconSize(&mut mode, &mut size)?;
+            }
+            println!(
+                "{} #{round}: pozycji {:?}, blokada {worst:.0?}, zmiany obrazu po ms {changes:?}",
+                places::label(path),
+                count(&a),
+            );
+        }
+        unsafe {
+            let manager: IColumnManager = a.browser.inner.GetCurrentView()?;
+            let n = manager.GetColumnCount(CM_ENUM_VISIBLE)?;
+            let mut keys = vec![PROPERTYKEY::default(); n as usize];
+            manager.GetColumns(CM_ENUM_VISIBLE, &mut keys)?;
+            let names = keys.iter().map(|key| {
+                let mut info = CM_COLUMNINFO {
+                    cbSize: size_of::<CM_COLUMNINFO>() as u32,
+                    dwMask: CM_MASK_NAME.0 as u32,
+                    ..Default::default()
+                };
+                let _ = manager.GetColumnInfo(key, &mut info);
+                let name = info.wszName;
+                String::from_utf16_lossy(&name[..name.iter().position(|c| *c == 0).unwrap_or(0)])
+            });
+            println!("  kolumny: {:?}", names.collect::<Vec<_>>());
+        }
+    }
+    drop(a);
+    unsafe {
+        SendMessageW(hwnd, WM_CLOSE, None, None);
+        OleUninitialize();
+    }
+    Ok(())
+}
+
+// Lower bound for a list of our own: read, sort, fill a virtual list and paint.
+#[test]
+#[ignore = "pomiar, foldery w EXPLORER_SPEED_DIRS rozdzielone znakiem |"]
+fn own_list() -> Result<()> {
+    use std::os::windows::fs::MetadataExt;
+    let dirs = std::env::var("EXPLORER_SPEED_DIRS").unwrap();
+    unsafe {
+        InitCommonControls();
+        let list = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            WC_LISTVIEWW,
+            None,
+            WS_POPUP | WS_VISIBLE | WINDOW_STYLE(LVS_REPORT | LVS_OWNERDATA),
+            100,
+            100,
+            820,
+            580,
+            None,
+            None,
+            None,
+            None,
+        )?;
+        for path in dirs.split('|') {
+            let mut times = Vec::new();
+            for _ in 0..9 {
+                let t = Instant::now();
+                let mut rows: Vec<_> = std::fs::read_dir(path)
+                    .unwrap()
+                    .flatten()
+                    .filter_map(|e| {
+                        let m = e.metadata().ok()?;
+                        let name = HSTRING::from(e.file_name().as_os_str());
+                        Some((!m.is_dir(), name, m.file_size(), m.last_write_time()))
+                    })
+                    .collect();
+                let read = t.elapsed();
+                rows.sort_by(|a, b| {
+                    a.0.cmp(&b.0)
+                        .then_with(|| StrCmpLogicalW(&a.1, &b.1).cmp(&0))
+                });
+                let sorted = t.elapsed();
+                SendMessageW(list, LVM_SETITEMCOUNT, Some(WPARAM(rows.len())), None);
+                let _ = RedrawWindow(Some(list), None, None, RDW_INVALIDATE | RDW_UPDATENOW);
+                times.push((read, sorted, t.elapsed(), rows.len()));
+            }
+            times.sort_by_key(|t| t.2);
+            println!(
+                "{path}: odczyt, sortowanie, obraz (mediana) {:.1?}",
+                times[4]
+            );
+        }
+        let _ = DestroyWindow(list);
+    }
     Ok(())
 }
