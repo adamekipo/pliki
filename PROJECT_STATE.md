@@ -39,6 +39,6 @@ Ostatnia aktualizacja: 2026-12-23
 - Użytkownik nie potrzebuje: telefonów po kablu, wchodzenia do ZIP jak do folderu, znaczników OneDrive i Dropbox.
 - Ctrl+Z nie cofa trwałego usunięcia, zastąpienia plików nową wersją, wklejania załączników (np. z poczty) ani operacji wykonanych w innych programach.
 - Nie sprawdzono skalowania ekranu innego niż 100% ani dysków sieciowych i USB.
-- Repozytorium nie ma jeszcze licencji, decyzja należy do użytkownika.
+- Licencja repozytorium: MIT (decyzja użytkownika z 2026-12-23), plik `LICENSE`.
 - Nie sprawdzono na żywo startu Claude Code z przycisku ani wersji x64 na innym komputerze.
 - Gałąź `szkic/petrol` (tylko lokalna) zawiera niedziałający szkic odrzuconego wariantu „Teczka”.

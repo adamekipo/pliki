@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-23 21:21 +0100 — Claude
+<!-- session-id: 344dce04-106b-46c0-a4c9-400abe71500f -->
+- Cel: Licencja MIT w repozytorium
+- Rezultat: Dodano licencję MIT na prośbę użytkownika
+- Zmiany: LICENSE, Cargo.toml, README.md, PROJECT_STATE.md
+- Weryfikacja: cargo metadata --locked, licencja rozpoznana przez GitHub
+- Otwarte / następny krok: Przycisk Claude Code na żywo, wersja x64 na innym komputerze, skalowanie inne niż 100%
+
 ## 2026-12-23 21:18 +0100 — Claude
 <!-- session-id: 65d0d04a-8df2-4bb9-8c54-c6e377457f2d -->
 - Cel: Siedem nowych funkcji w osobnych commitach, wydanie 0.9.0 i publikacja na GitHubie

@@ -66,6 +66,10 @@ Domyślnie kompilacja jest dostrojona do 64-bitowych procesorów z AVX2. Ustawie
 
 Kod używa bezpośrednio Win32 przez [windows-rs](https://github.com/microsoft/windows-rs), bez Electrona i bez przeglądarki. Program powstał z pomocą agentów AI, głównie Claude Code.
 
+## Licencja
+
+[MIT](LICENSE). Możesz używać, zmieniać i rozpowszechniać kod, także komercyjnie, pod warunkiem zachowania informacji o autorze.
+
 ## In English
 
 **Pliki** ("Files") is a fast file explorer for Windows written in Rust: tabs, instant previews of images, videos, PDF and Markdown with the space bar, fuzzy folder jump, undo for file operations, and a single 1.4 MB EXE. The interface is in Polish.
