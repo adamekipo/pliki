@@ -1,10 +1,11 @@
 use crate::{
-    App,
+    App, copy,
     jobs::{self, Job, Record, Step},
     places, shell,
 };
 use std::{
     cell::RefCell,
+    os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
     sync::OnceLock,
@@ -12,6 +13,7 @@ use std::{
 use windows::{
     Win32::{
         Foundation::*,
+        Storage::FileSystem::{FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM},
         System::{
             DataExchange::*, Diagnostics::Debug::MessageBeep, Memory::*, Ole::CF_UNICODETEXT,
         },
@@ -203,7 +205,50 @@ fn undo(app: &App) {
     }
 }
 
+// Changes the name at once. False leaves everything as it was, for Windows to
+// explain: a taken or wrong name, missing rights or a folder it looks after.
+fn rename_now(path: &str, name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    let port = |kind: &str| {
+        let head = stem
+            .get(..3)
+            .is_some_and(|head| head.eq_ignore_ascii_case(kind));
+        head && stem.chars().count() == 4
+    };
+    let device = ["con", "prn", "aux", "nul", "conin$", "conout$"]
+        .iter()
+        .any(|word| stem.eq_ignore_ascii_case(word));
+    let wrong = |c: char| c < ' ' || r#"\/:*?"<>|"#.contains(c);
+    if name.contains(wrong) || name.ends_with([' ', '.']) || device || port("com") || port("lpt") {
+        return false;
+    }
+    let looks = FILE_ATTRIBUTE_READONLY.0 | FILE_ATTRIBUTE_SYSTEM.0;
+    let Ok(data) = std::fs::symlink_metadata(copy::wide(path)) else {
+        return false;
+    };
+    if data.is_dir() && data.file_attributes() & looks != 0 {
+        return false;
+    }
+    let new = Path::new(path).with_file_name(name);
+    let new = new.to_string_lossy();
+    if !copy::rename(path, &new) {
+        return false;
+    }
+    let event = if data.is_dir() {
+        SHCNE_RENAMEFOLDER
+    } else {
+        SHCNE_RENAMEITEM
+    };
+    let (old, new) = (HSTRING::from(path), HSTRING::from(&*new));
+    let (old, new) = (Some(old.as_ptr().cast()), Some(new.as_ptr().cast()));
+    unsafe { SHChangeNotify(event, SHCNF_PATHW, old, new) };
+    true
+}
+
 pub(crate) fn rename(hwnd: HWND, path: &str, name: &str) -> Result<()> {
+    if rename_now(path, name) {
+        return Ok(());
+    }
     unsafe {
         let op = shell::operation(hwnd, FOF_ALLOWUNDO | FOFX_ADDUNDORECORD)?;
         let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path), None)?;
@@ -338,7 +383,30 @@ pub(crate) fn execute(app: &App, id: usize) -> Result<()> {
 }
 
 // One path in a line, ready to paste into a message or a prompt.
-fn copy_text(hwnd: HWND, text: &str) -> Result<()> {
+// Text from the clipboard, or nothing.
+pub(crate) fn pasted_text(hwnd: HWND) -> Vec<u16> {
+    let mut text = Vec::new();
+    unsafe {
+        if OpenClipboard(Some(hwnd)).is_ok() {
+            if let Ok(data) = GetClipboardData(CF_UNICODETEXT.0 as u32) {
+                let memory = HGLOBAL(data.0);
+                let place = GlobalLock(memory).cast::<u16>();
+                if !place.is_null() {
+                    let units = std::slice::from_raw_parts(place, GlobalSize(memory) / 2);
+                    text = units
+                        .iter()
+                        .copied()
+                        .take_while(|unit| *unit != 0)
+                        .collect();
+                    let _ = GlobalUnlock(memory);
+                }
+            }
+            let _ = CloseClipboard();
+        }
+    }
+    text
+}
+pub(crate) fn copy_text(hwnd: HWND, text: &str) -> Result<()> {
     let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
     unsafe {
         OpenClipboard(Some(hwnd))?;
@@ -534,5 +602,29 @@ fn system(app: &App, point: POINT, paths: &[String], dir: &str) -> Result<()> {
         })?;
         app.list.changed();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renames_only_what_is_safe() {
+        let dir = std::env::temp_dir().join(format!("pliki-nazwy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        std::fs::write(at("a.txt"), "a").unwrap();
+        std::fs::write(at("b.txt"), "b").unwrap();
+        for name in [
+            "b.txt", "x?.txt", r"x\y", "x:y", "x.", "x ", "CON", "nul.txt", "Com1", "..",
+        ] {
+            assert!(!rename_now(&at("a.txt"), name), "{name}");
+        }
+        assert_eq!(std::fs::read(at("b.txt")).unwrap(), b"b");
+        assert!(rename_now(&at("a.txt"), "A.txt"), "zmiana wielkości liter");
+        assert!(rename_now(&at("A.txt"), "Zażółć command.txt"));
+        assert_eq!(std::fs::read(at("Zażółć command.txt")).unwrap(), b"a");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -87,6 +87,7 @@ impl App {
                 )
             };
             let window = make(CLASS, WS_POPUP | WS_CLIPCHILDREN, self.hwnd)?;
+            theme::at_once(window);
             let style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32);
             let edit = make(w!("EDIT"), style, window)?;
             let font = Some(WPARAM(self.fonts.ui.0 as usize));

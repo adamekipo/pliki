@@ -1,19 +1,24 @@
 // The file list. Folders are read on background threads, rows are drawn here,
-// and Windows Shell is asked only for icons, thumbnails and file operations.
+// and Windows Shell is asked only for some thumbnails and file operations.
 use crate::{
     app, client,
     disk::{self, Entry, PC, RECENT, Sort},
+    icons::{self, Shape},
     menu, shell, sizes,
     theme::{self, Fonts},
     work::{Found, Key, Need, Picture, Pool},
 };
 mod board;
-#[cfg(test)]
-pub use board::FRAME_TIMER;
+mod editor;
+mod frame;
+mod header;
+mod paint;
 use board::Spot;
+#[cfg(test)]
+pub use frame::{BEGIN, FRAME_TIMER};
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     io,
     path::Path,
     rc::Rc,
@@ -27,7 +32,7 @@ use windows::{
         System::{DataExchange::GetClipboardSequenceNumber, Ole::*},
         UI::{Controls::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
-    core::{HSTRING, Interface, PCWSTR, PWSTR, w},
+    core::{HSTRING, PCWSTR, PWSTR, w},
 };
 
 pub const LOADED: u32 = WM_APP + 1;
@@ -94,6 +99,20 @@ enum Column {
     Free,
     Place,
 }
+impl Column {
+    fn caption(self, path: &str) -> &'static str {
+        match self {
+            Name => "Nazwa",
+            Time => "Data modyfikacji",
+            Kind => "Typ",
+            Size if path == PC => "Pojemność",
+            Size => "Rozmiar",
+            Length => "Długość",
+            Free => "Wolne miejsce",
+            Place => "Lokalizacja",
+        }
+    }
+}
 use Column::*;
 
 fn send(hwnd: HWND, msg: u32, w: usize, l: isize) -> isize {
@@ -108,71 +127,60 @@ fn absolute(path: &str) -> bool {
     Path::new(path).is_absolute()
 }
 
-// Windows reads the picture of an icon only when something draws it, which
-// takes tens of milliseconds. Threads outside the UI force it earlier.
-pub fn load_icon(index: i32) {
-    unsafe {
-        if let Ok(list) = SHGetImageList::<IImageList2>(SHIL_SMALL as i32) {
-            let _ = list.ForceImagePresent(index, ILFIP_ALWAYS);
+// What the first folder needs, read while the window is still being made.
+pub type Ready = std::thread::JoinHandle<Option<Vec<Entry>>>;
+pub fn prepare(path: &str) -> Ready {
+    let path = path.to_string();
+    std::thread::spawn(move || {
+        let _com = shell::Com::new();
+        let mut files = disk::read(&path).ok()?;
+        if absolute(&path) {
+            disk::sort(&mut files, Sort::Name, false);
         }
-    }
+        Some(files)
+    })
 }
 
-// Icon and type name are the same for every file with a given extension.
-type Kinds = HashMap<String, (i32, String)>;
-static KINDS: Mutex<Option<Kinds>> = Mutex::new(None);
-const FOLDER: &str = r"\";
-// Types learnt at the start, next to folders and files without an extension.
-const COMMON: &str = "txt md pdf png jpg jpeg webp gif svg mp4 mp3 wav zip rar 7z docx xlsx \
-    pptx csv json xml html css js ts php py rs toml yml log ini exe dll sys lnk apk psd bat ps1";
+// Names of types that are not on our own list, by extension.
+static KINDS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
-fn kind_name(entry: &Entry) -> String {
+fn kind(entry: &Entry) -> String {
     if entry.folder {
-        FOLDER.into()
-    } else {
-        entry.extension()
+        return "Folder".into();
     }
-}
-// Never asks Windows, so drawing does not wait. A type seen for the first time
-// gets a plain icon until its own one arrives.
-fn kind(entry: &Entry) -> (i32, String) {
-    let name = kind_name(entry);
+    let end = entry.extension();
+    if let Some((_, name)) = icons::known(&end) {
+        return name.into();
+    }
     let all = KINDS.lock().unwrap();
-    if let Some(known) = all.as_ref().and_then(|all| all.get(&name)) {
-        return known.clone();
-    }
-    let plain = all.as_ref().and_then(|all| all.get("")).map_or(0, |k| k.0);
-    (plain, format!("Plik {}", name.to_uppercase()).trim().into())
+    let plain = || format!("Plik {}", end.to_uppercase()).trim().into();
+    all.get(&end).cloned().unwrap_or_else(plain)
 }
-// Learns the types on a background thread and tells whether any was new.
-fn learn(names: impl Iterator<Item = String>) -> bool {
+// Asks Windows on a background thread and tells whether any name was new.
+fn learn<'a>(files: impl Iterator<Item = &'a Entry>) -> bool {
+    let mut seen = HashSet::new();
     let mut any = false;
-    for name in names {
-        let known = |all: &Option<Kinds>| all.as_ref().is_some_and(|all| all.contains_key(&name));
-        if known(&KINDS.lock().unwrap()) {
+    for entry in files.filter(|entry| !entry.folder) {
+        let end = entry.extension();
+        if end.is_empty() || icons::known(&end).is_some() || !seen.insert(end.clone()) {
             continue;
         }
-        let (sample, attributes) = if name == FOLDER {
-            ("folder".into(), FILE_ATTRIBUTE_DIRECTORY)
-        } else {
-            (format!("a.{name}"), FILE_ATTRIBUTE_NORMAL)
-        };
+        if KINDS.lock().unwrap().contains_key(&end) {
+            continue;
+        }
         let mut info = SHFILEINFOW::default();
         unsafe {
             SHGetFileInfoW(
-                &HSTRING::from(sample.trim_end_matches('.')),
-                attributes,
+                &HSTRING::from(format!("a.{end}")),
+                FILE_ATTRIBUTE_NORMAL,
                 Some(&mut info),
                 size_of::<SHFILEINFOW>() as u32,
-                SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES,
+                SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES,
             );
         }
-        load_icon(info.iIcon);
-        let end = info.szTypeName.iter().position(|c| *c == 0).unwrap_or(0);
-        let label = String::from_utf16_lossy(&info.szTypeName[..end]);
-        let mut all = KINDS.lock().unwrap();
-        all.get_or_insert_default()
-            .insert(name, (info.iIcon, label));
+        let stop = info.szTypeName.iter().position(|c| *c == 0).unwrap_or(0);
+        let name = String::from_utf16_lossy(&info.szTypeName[..stop]);
+        KINDS.lock().unwrap().insert(end, name);
         any = true;
     }
     any
@@ -237,9 +245,6 @@ pub struct List {
     label: Cell<i32>,
     spans: RefCell<Vec<i32>>,
     hover: Cell<i32>,
-    icons: HIMAGELIST,
-    large: Option<IImageList>,
-    link: i32,
     pool: Pool,
     results: mpsc::Receiver<(Key, Found)>,
     asked: RefCell<HashSet<Key>>,
@@ -251,15 +256,21 @@ pub struct List {
     cut: RefCell<(u32, HashSet<String>)>,
     watching: Cell<u32>,
     waiting: Cell<bool>,
-    pub rejected: Cell<bool>,
+    edit: RefCell<Option<editor::Edit>>,
     pub dragged: RefCell<Vec<String>>,
     // The page of recent places, its folded groups, scrolling and pressed item.
     board: Cell<bool>,
+    // More changes follow, so painting waits, and the part that was put off.
+    quiet: Cell<bool>,
+    owed: Cell<RECT>,
     closed: Cell<[bool; 2]>,
     offset: Cell<i32>,
     press: Cell<Option<(POINT, i32, bool)>>,
-    frame: Cell<Option<board::Frame>>,
+    frame: Cell<Option<frame::Frame>>,
     kept: RefCell<HashSet<i32>>,
+    // Items under the frame, and where the mouse went down.
+    inside: RefCell<HashSet<i32>>,
+    pressed: Cell<POINT>,
 }
 
 impl List {
@@ -271,15 +282,6 @@ impl List {
         let window = parent.0 as usize;
         std::thread::spawn(move || {
             let _com = shell::Com::new();
-            learn(
-                [FOLDER, ""]
-                    .into_iter()
-                    .chain(COMMON.split(' '))
-                    .map(String::from),
-            );
-            if answers.send(Answer::Kinds).is_ok() {
-                post(window, LOADED);
-            }
             while let Ok(mut path) = hints.recv() {
                 // Only the last pointed folder matters after a quick sweep.
                 while let Ok(newer) = hints.try_recv() {
@@ -299,20 +301,13 @@ impl List {
                 post(window, LOADED);
             }
         });
-        let mut info = SHFILEINFOW::default();
-        let (icons, link) = unsafe {
+        unsafe {
             let _ = SetWindowTheme(hwnd, w!("Explorer"), PCWSTR::null());
-            let icons = SHGetFileInfoW(
-                w!("folder"),
-                FILE_ATTRIBUTE_DIRECTORY,
-                Some(&mut info),
-                size_of::<SHFILEINFOW>() as u32,
-                SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES,
-            );
-            let link = SHGetIconOverlayIndexW(PCWSTR::null(), IDO_SHGIOI_LINK as i32);
             let _ = SetWindowSubclass(hwnd, Some(list_proc), SUBCLASS, 0);
-            (HIMAGELIST(icons as isize), link)
-        };
+            // Painting must leave out the header and the field with a name.
+            let style = GetWindowLongW(hwnd, GWL_STYLE) | WS_CLIPCHILDREN.0 as i32;
+            SetWindowLongW(hwnd, GWL_STYLE, style);
+        }
         send(
             hwnd,
             LVM_SETEXTENDEDLISTVIEWSTYLE,
@@ -343,9 +338,6 @@ impl List {
             label: Cell::new(0),
             spans: RefCell::default(),
             hover: Cell::new(-1),
-            icons,
-            large: unsafe { SHGetImageList(SHIL_EXTRALARGE as i32) }.ok(),
-            link,
             pool: Pool::new(parent, FOUND, found),
             results,
             asked: RefCell::default(),
@@ -356,15 +348,22 @@ impl List {
             cut: RefCell::default(),
             watching: Cell::new(0),
             waiting: Cell::new(false),
-            rejected: Cell::new(false),
+            edit: RefCell::default(),
             dragged: RefCell::default(),
             board: Cell::new(false),
+            quiet: Cell::new(false),
+            owed: Cell::default(),
             closed: Cell::default(),
             offset: Cell::new(0),
             press: Cell::new(None),
             frame: Cell::new(None),
             kept: RefCell::default(),
+            inside: RefCell::default(),
+            pressed: Cell::default(),
         };
+        unsafe {
+            let _ = SetWindowSubclass(list.header(), Some(header::header_proc), SUBCLASS, 0);
+        }
         // An empty image list reserves the row height and the icon space.
         list.space(LVSIL_SMALL, list.px(24), list.px(ROW));
         list
@@ -508,14 +507,6 @@ impl List {
         }
         self.state(-1, LVIS_SELECTED.0, LVIS_SELECTED.0);
     }
-    pub fn rename(&self) {
-        let index = self.next_item(-1, LVNI_SELECTED);
-        if index >= 0 && absolute(&self.path.borrow()) {
-            self.state(index, LVIS_FOCUSED.0, LVIS_FOCUSED.0);
-            send(self.hwnd, LVM_ENSUREVISIBLE, index as usize, 0);
-            send(self.hwnd, LVM_EDITLABELW, index as usize, 0);
-        }
-    }
     pub fn mark_cut(&self, paths: Vec<String>) {
         let number = unsafe { GetClipboardSequenceNumber() };
         *self.cut.borrow_mut() = (number, paths.into_iter().collect());
@@ -622,10 +613,6 @@ impl List {
             }
         }
     }
-    // Items must not move under the open name editor.
-    fn editing(&self) -> bool {
-        send(self.hwnd, LVM_GETEDITCONTROL, 0, 0) != 0
-    }
     pub fn refresh(&self) {
         if self.editing() {
             self.changed();
@@ -680,12 +667,15 @@ impl List {
             {
                 disk::sort(files, by, down);
             }
+            // One file of each type that is not known yet.
             let mut seen = HashSet::new();
-            let kinds: Vec<_> = files
-                .iter()
-                .flatten()
-                .map(kind_name)
-                .filter(|name| seen.insert(name.clone()))
+            let strange: Vec<Entry> = (files.iter().flatten())
+                .filter(|entry| !entry.folder)
+                .filter(|entry| {
+                    let end = entry.extension();
+                    icons::known(&end).is_none() && seen.insert(end)
+                })
+                .cloned()
                 .collect();
             let watched = files.is_ok() && how != How::Refresh && absolute(&path);
             if sender
@@ -695,7 +685,7 @@ impl List {
                 return;
             }
             post(window, LOADED);
-            if learn(kinds.into_iter()) && sender.send(Answer::Kinds).is_ok() {
+            if learn(strange.iter()) && sender.send(Answer::Kinds).is_ok() {
                 post(window, LOADED);
             }
             if watched {
@@ -769,6 +759,19 @@ impl List {
             }
         })
     }
+    // Opens the first folder with what has been read in the meantime.
+    pub fn open_ready(&self, path: &str, ready: Ready) {
+        let start = std::time::Instant::now();
+        while !ready.is_finished() && start.elapsed().as_millis() < 20 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        if ready.is_finished()
+            && let Ok(Some(files)) = ready.join()
+        {
+            self.remember(path, self.weigh(path, files).into());
+        }
+        self.open(path);
+    }
     fn remember(&self, path: &str, files: Files) {
         let mut cache = self.cache.borrow_mut();
         cache.retain(|(p, _)| p != path);
@@ -797,6 +800,7 @@ impl List {
             }
             _ => {}
         }
+        self.end_edit(false);
         drop_watch(self.watching.replace(0));
         self.pool.forget();
         self.asked.borrow_mut().clear();
@@ -808,22 +812,28 @@ impl List {
         let files = self.sift(files);
         let child = files.iter().position(|f| f.folder && self.full(f) == old);
         self.state(-1, LVIS_SELECTED.0 | LVIS_FOCUSED.0, 0);
+        // Otherwise the control scrolls the old picture for every change below,
+        // which took longer than reading 5000 files.
+        send(self.hwnd, WM_SETREDRAW, 0, 0);
         send(self.hwnd, LVM_SETITEMCOUNT, 0, 0);
         self.set_board(path == RECENT);
         *self.files.borrow_mut() = files;
         self.set_columns();
+        self.make_room(self.files.borrow().len());
         send(self.hwnd, LVM_SETITEMCOUNT, self.files.borrow().len(), 0);
+        send(self.hwnd, WM_SETREDRAW, 1, 0);
+        // Scrolling works only from here, but one picture at the end is enough.
+        self.quiet.set(true);
         self.fit();
         if how == How::Switch {
             self.return_to(self.entered.take());
         } else if let Some(child) = child {
             self.select_only(child as i32);
         }
+        self.quiet.set(false);
         self.show_now();
     }
-    // Files first: the rest of the window follows in the same message. Nothing
-    // is painted before this point, so WM_SETREDRAW would only add the cost of
-    // hiding and showing the window.
+    // Files first: the rest of the window follows in the same message.
     fn show_now(&self) {
         self.repaint();
         unsafe {
@@ -941,17 +951,17 @@ impl List {
                 send(self.hwnd, LVM_DELETECOLUMN, 0, 0);
             }
             for (i, column) in columns.iter().enumerate() {
-                let (caption, width) = match column {
-                    Name => ("Nazwa", 260),
-                    Time => ("Data modyfikacji", 140),
-                    Kind => ("Typ", 170),
-                    Size if path == PC => ("Pojemność", 120),
-                    Size => ("Rozmiar", 100),
-                    Length => ("Długość", 80),
-                    Free => ("Wolne miejsce", 120),
-                    Place => ("Lokalizacja", 440),
+                let width = match column {
+                    Name => 260,
+                    Time => 140,
+                    Kind => 170,
+                    Size if path == PC => 120,
+                    Size => 100,
+                    Length => 80,
+                    Free => 120,
+                    Place => 440,
                 };
-                let text = HSTRING::from(caption);
+                let text = HSTRING::from(column.caption(&path));
                 let saved = self.widths.borrow().get(column).copied();
                 let info = LVCOLUMNW {
                     mask: LVCF_WIDTH | LVCF_TEXT | LVCF_FMT,
@@ -988,6 +998,20 @@ impl List {
     }
     // One column takes the space left by the others, until the user resizes it.
     pub fn fit(&self) {
+        self.fit_in(client(self.hwnd).right);
+    }
+    // Sets the columns for this many rows before the scroll bar appears.
+    fn make_room(&self, rows: usize) {
+        let mut all = RECT::default();
+        let bar = unsafe {
+            let _ = GetWindowRect(self.hwnd, &mut all);
+            GetSystemMetrics(SM_CXVSCROLL)
+        };
+        let page = send(self.hwnd, LVM_GETCOUNTPERPAGE, 0, 0) as usize;
+        let bar = if rows > page { bar } else { 0 };
+        self.fit_in(all.right - all.left - bar);
+    }
+    fn fit_in(&self, room: i32) {
         if self.board.get() {
             return self.scroll_to(self.offset.get());
         }
@@ -1003,7 +1027,7 @@ impl List {
             .filter(|i| *i != index)
             .map(|i| send(self.hwnd, LVM_GETCOLUMNWIDTH, i, 0))
             .sum();
-        let rest = (client(self.hwnd).right - used as i32).max(self.px(180));
+        let rest = (room - used as i32).max(self.px(180));
         if send(self.hwnd, LVM_GETCOLUMNWIDTH, index, 0) as i32 != rest {
             send(self.hwnd, LVM_SETCOLUMNWIDTH, index, rest as isize);
         }
@@ -1109,27 +1133,47 @@ impl List {
             self.repaint();
         }
     }
-    fn icon(&self, entry: &Entry, path: &str) -> i32 {
-        const OWN: [&str; 7] = ["exe", "lnk", "ico", "url", "scr", "cur", "appref-ms"];
-        let special = FILE_ATTRIBUTE_READONLY.0 | FILE_ATTRIBUTE_SYSTEM.0;
-        let own = if entry.folder {
-            entry.attributes & special != 0 || *self.path.borrow() == PC
-        } else {
-            OWN.contains(&entry.extension().as_str())
-        };
-        if own {
-            let key = self.fact(entry, path.into(), Need::Icon);
-            if let Some(Found::Icon(icon)) = self.known.borrow().get(&key) {
-                return *icon;
+    fn draw_icon(
+        &self,
+        dc: HDC,
+        entry: &Entry,
+        path: &str,
+        at: (i32, i32),
+        size: i32,
+        faint: bool,
+    ) {
+        // Programs have pictures of their own, inside their files.
+        const OWN: [&str; 6] = ["exe", "lnk", "ico", "scr", "cur", "msi"];
+        let end = entry.extension();
+        let link = !entry.folder && end == "lnk";
+        let mut shape = icons::shape(entry);
+        if entry.folder && *self.path.borrow() == PC {
+            shape = Shape::Drive;
+        }
+        if !entry.folder && OWN.contains(&end.as_str()) {
+            let key = self.fact(entry, path.into(), Need::Icon(size));
+            match self.known.borrow().get(&key) {
+                Some(Found::Picture(picture)) => {
+                    blit(dc, picture, at.0, at.1, faint);
+                    if link {
+                        icons::draw(dc, Shape::Link, at, size, faint);
+                    }
+                    return;
+                }
+                Some(Found::Shape(found)) => shape = *found,
+                _ => {}
             }
         }
-        kind(entry).0
+        icons::draw(dc, shape, at, size, faint);
+        if link {
+            icons::draw(dc, Shape::Link, at, size, faint);
+        }
     }
     fn text(&self, entry: &Entry, column: Column) -> String {
         match column {
             Name => entry.name.clone(),
             Time => disk::date(entry.time),
-            Kind => kind(entry).1,
+            Kind => kind(entry),
             Size if *self.path.borrow() == PC && entry.size > 0 => disk::gigabytes(entry.size),
             Size if !entry.folder => disk::kilobytes(entry.size),
             Size if entry.folder => sizes::text(&self.full(entry)).unwrap_or_default(),
@@ -1170,16 +1214,14 @@ impl List {
     }
     pub fn draw(&self, event: &NMLVCUSTOMDRAW, fonts: &Fonts) -> u32 {
         let draw = &event.nmcd;
+        // The control also draws on its own, between frames. Those would flicker.
+        // What stays is the picture carried while dragging files.
+        let memory = unsafe { GetObjectType(HGDIOBJ(draw.hdc.0)) } == OBJ_MEMDC.0 as u32;
+        if !memory {
+            return CDRF_SKIPDEFAULT;
+        }
         if draw.dwDrawStage == CDDS_PREPAINT {
-            // Asking the control for these costs more than drawing the text,
-            // because it measures the names. Once per frame is enough.
-            if self.zoom.get() == 0 && !self.files.borrow().is_empty() {
-                let row = self.rect(0, LVIR_BOUNDS);
-                self.label.set(self.rect(0, LVIR_LABEL).left - row.left);
-                let widths = (0..self.columns.borrow().len())
-                    .map(|i| send(self.hwnd, LVM_GETCOLUMNWIDTH, i, 0) as i32);
-                *self.spans.borrow_mut() = widths.collect();
-            }
+            self.measure();
             return CDRF_NOTIFYITEMDRAW;
         }
         let index = draw.dwItemSpec as i32;
@@ -1190,13 +1232,26 @@ impl List {
             return CDRF_DODEFAULT;
         };
         let path = self.full(&entry);
-        let (back, faint, ring) = self.look(index, &entry, &path);
+        let look = self.look(index, &entry, &path);
         if self.zoom.get() > 0 {
-            self.draw_tile(draw.hdc, index, &entry, path, back, faint, ring, fonts);
+            let icon = self.rect(index, LVIR_ICON);
+            self.draw_tile(draw.hdc, &icon, &entry, path, look, fonts);
         } else {
-            self.draw_row(draw.hdc, index, &entry, &path, back, faint, ring, fonts);
+            let row = self.rect(index, LVIR_BOUNDS);
+            self.draw_row(draw.hdc, &row, &entry, &path, look, fonts);
         }
         CDRF_SKIPDEFAULT
+    }
+    // Asking the control for these costs more than drawing the text, because it
+    // measures the names. Once per frame is enough.
+    fn measure(&self) {
+        if self.zoom.get() == 0 && !self.files.borrow().is_empty() {
+            let row = self.rect(0, LVIR_BOUNDS);
+            self.label.set(self.rect(0, LVIR_LABEL).left - row.left);
+            let widths = (0..self.columns.borrow().len())
+                .map(|i| send(self.hwnd, LVM_GETCOLUMNWIDTH, i, 0) as i32);
+            *self.spans.borrow_mut() = widths.collect();
+        }
     }
     // Background, whether to dim the item, and whether to outline it.
     fn look(&self, index: i32, entry: &Entry, path: &str) -> (COLORREF, bool, bool) {
@@ -1227,42 +1282,19 @@ impl List {
             theme::shape(dc, area, radius, back, theme::PAPER);
         }
     }
-    #[allow(clippy::too_many_arguments)]
     fn draw_row(
         &self,
         dc: HDC,
-        index: i32,
+        row: &RECT,
         entry: &Entry,
         path: &str,
-        back: COLORREF,
-        faint: bool,
-        ring: bool,
+        (back, faint, ring): (COLORREF, bool, bool),
         fonts: &Fonts,
     ) {
-        let row = self.rect(index, LVIR_BOUNDS);
-        self.plate(dc, &row, back, ring);
+        self.plate(dc, row, back, ring);
         let small = self.px(16);
-        let mut style = ILD_TRANSPARENT.0;
-        if faint {
-            style |= ILD_BLEND50.0;
-        }
-        if entry.extension() == "lnk" && self.link > 0 {
-            style |= (self.link as u32) << 8;
-        }
-        unsafe {
-            let _ = ImageList_DrawEx(
-                self.icons,
-                self.icon(entry, path),
-                dc,
-                row.left + self.px(6),
-                (row.top + row.bottom - small) / 2,
-                small,
-                small,
-                COLORREF(CLR_NONE as u32),
-                theme::PAPER,
-                IMAGE_LIST_DRAW_STYLE(style),
-            );
-        }
+        let at = (row.left + self.px(6), (row.top + row.bottom - small) / 2);
+        self.draw_icon(dc, entry, path, at, small, faint);
         let mut left = row.left;
         for (column, width) in self.columns.borrow().iter().zip(&*self.spans.borrow()) {
             let first = *column == Name;
@@ -1273,7 +1305,7 @@ impl List {
                     left + self.px(6)
                 },
                 right: left + width - self.px(6),
-                ..row
+                ..*row
             };
             let color = if first && !faint {
                 theme::INK
@@ -1290,57 +1322,54 @@ impl List {
             left += width;
         }
     }
-    #[allow(clippy::too_many_arguments)]
-    fn draw_tile(
-        &self,
-        dc: HDC,
-        index: i32,
-        entry: &Entry,
-        path: String,
-        back: COLORREF,
-        faint: bool,
-        ring: bool,
-        fonts: &Fonts,
-    ) {
+    // The picture and the name, from the place of the icon.
+    fn whole_tile(&self, icon: &RECT) -> RECT {
         let size = self.px(self.zoom.get()).min(256);
-        let icon = self.rect(index, LVIR_ICON);
         let middle = (icon.left + icon.right) / 2;
         let half = (size / 2 + self.px(8)).max(self.px(48));
         let top = icon.top + ((icon.bottom - icon.top - size) / 2).max(0);
-        let plate = RECT {
+        RECT {
             left: middle - half,
             top: icon.top,
             right: middle + half,
             bottom: top + size + self.px(42),
-        };
+        }
+    }
+    fn draw_tile(
+        &self,
+        dc: HDC,
+        icon: &RECT,
+        entry: &Entry,
+        path: String,
+        (back, faint, ring): (COLORREF, bool, bool),
+        fonts: &Fonts,
+    ) {
+        let size = self.px(self.zoom.get()).min(256);
+        let middle = (icon.left + icon.right) / 2;
+        let top = icon.top + ((icon.bottom - icon.top - size) / 2).max(0);
+        let plate = self.whole_tile(icon);
         self.plate(dc, &plate, back, ring);
-        let key = self.fact(entry, path.clone(), Need::Thumbnail(size));
-        if let Some(Found::Picture(picture)) = self.known.borrow().get(&key) {
+        let end = entry.extension();
+        let key = (icons::shape(entry).has_thumbnail() && !end.is_empty() && end != "lnk")
+            .then(|| self.fact(entry, path.clone(), Need::Thumbnail(size)));
+        let known = self.known.borrow();
+        if let Some(Found::Picture(picture)) = key.and_then(|key| known.get(&key)) {
             blit(
                 dc,
                 picture,
                 middle - picture.width / 2,
                 top + (size - picture.height) / 2,
+                false,
             );
         } else {
-            let large = self.px(48).min(size);
-            let list = self.large.as_ref().filter(|_| size >= 48);
-            let list = list.map_or(self.icons, |l| HIMAGELIST(l.as_raw() as isize));
-            let style = if faint { ILD_BLEND50.0 } else { 0 };
-            unsafe {
-                let _ = ImageList_DrawEx(
-                    list,
-                    self.icon(entry, &path),
-                    dc,
-                    middle - large / 2,
-                    top + (size - large) / 2,
-                    large,
-                    large,
-                    COLORREF(CLR_NONE as u32),
-                    theme::PAPER,
-                    IMAGE_LIST_DRAW_STYLE(ILD_TRANSPARENT.0 | style),
-                );
-            }
+            drop(known);
+            let large = if size > self.px(48) {
+                size * 5 / 8
+            } else {
+                size * 5 / 6
+            };
+            let at = (middle - large / 2, top + (size - large) / 2);
+            self.draw_icon(dc, entry, &path, at, large, faint);
         }
         let mut text: Vec<u16> = entry.name.encode_utf16().collect();
         let mut area = RECT {
@@ -1426,49 +1455,24 @@ impl List {
                     if self.path.borrow().is_empty() {
                         return 0;
                     }
-                    let text = if self.filter.borrow().is_empty() {
-                        "Ten folder jest pusty."
-                    } else {
-                        "Żadna nazwa nie pasuje do filtra."
-                    };
+                    let text = self.nothing();
                     markup.dwFlags = EMF_CENTERED;
                     for (i, unit) in text.encode_utf16().chain([0]).enumerate() {
                         markup.szMarkup[i] = unit;
                     }
                     return 1;
                 }
+                // A second click on a chosen name. The field is ours.
                 LVN_BEGINLABELEDITW => {
-                    let index = (*(lp.0 as *const NMLVDISPINFOW)).item.iItem;
-                    let Some(entry) = self.at(index).filter(|_| absolute(&self.path.borrow()))
-                    else {
-                        return 1;
-                    };
-                    self.rejected.set(false);
-                    let edit = HWND(send(self.hwnd, LVM_GETEDITCONTROL, 0, 0) as *mut _);
-                    let stem = match entry.name.rfind('.') {
-                        Some(dot) if dot > 0 && !entry.folder => &entry.name[..dot],
-                        _ => &entry.name,
-                    };
-                    let end = stem.encode_utf16().count() as isize;
-                    let _ = PostMessageW(Some(edit), EM_SETSEL, WPARAM(0), LPARAM(end));
+                    let _ = PostMessageW(Some(self.hwnd), editor::NAME, WPARAM(0), LPARAM(0));
+                    return 1;
                 }
-                LVN_ENDLABELEDITW => {
-                    // A virtual list reports no text even after Enter, so take
-                    // it from the editor. Only Escape rejects it.
-                    let index = (*(lp.0 as *const NMLVDISPINFOW)).item.iItem;
-                    let edit = HWND(send(self.hwnd, LVM_GETEDITCONTROL, 0, 0) as *mut _);
-                    let name = crate::text(edit).trim().to_string();
-                    let rejected = self.rejected.replace(false);
-                    if let Some(entry) = self.at(index)
-                        && !rejected
-                        && !name.is_empty()
-                        && name != entry.name
-                    {
-                        // The dialog of a failed rename must not run in here.
-                        let change = Box::new((self.full(&entry), name));
-                        let change = LPARAM(Box::into_raw(change) as isize);
-                        let _ = PostMessageW(Some(self.parent), RENAMED, WPARAM(0), change);
-                    }
+                // The frame is ours too, once the control finishes with the mouse.
+                LVN_MARQUEEBEGIN => {
+                    let from = self.pressed.get();
+                    let from = LPARAM((from.y << 16 | from.x & 0xffff) as isize);
+                    let _ = PostMessageW(Some(self.hwnd), frame::BEGIN, WPARAM(0), from);
+                    return 1;
                 }
                 LVN_BEGINDRAG | LVN_BEGINRDRAG => self.drag(),
                 _ => {}
@@ -1585,7 +1589,7 @@ fn sort_by(column: Column) -> Option<Sort> {
     })
 }
 
-pub fn blit(dc: HDC, picture: &Picture, x: i32, y: i32) {
+pub fn blit(dc: HDC, picture: &Picture, x: i32, y: i32, faint: bool) {
     let (w, h) = (picture.width, picture.height);
     unsafe {
         let source = CreateCompatibleDC(Some(dc));
@@ -1593,7 +1597,7 @@ pub fn blit(dc: HDC, picture: &Picture, x: i32, y: i32) {
         if picture.alpha {
             let blend = BLENDFUNCTION {
                 BlendOp: AC_SRC_OVER as u8,
-                SourceConstantAlpha: 255,
+                SourceConstantAlpha: if faint { 128 } else { 255 },
                 AlphaFormat: AC_SRC_ALPHA as u8,
                 ..Default::default()
             };
@@ -1622,6 +1626,22 @@ extern "system" fn list_proc(
             return DefSubclassProc(hwnd, msg, wp, lp);
         };
         let list = &app.list;
+        if msg == editor::NAME {
+            list.rename();
+            return LRESULT(0);
+        }
+        if list.editing()
+            && let Some(answer) = list.edit_message(msg, wp, lp)
+        {
+            return LRESULT(answer);
+        }
+        let point = POINT {
+            x: lp.0 as i16 as i32,
+            y: (lp.0 >> 16) as i16 as i32,
+        };
+        if let Some(answer) = list.frame_message(msg, wp, lp) {
+            return LRESULT(answer);
+        }
         let board = list.board.get();
         if board && let Some(answer) = list.board_message(&app.fonts, msg, wp, lp) {
             return LRESULT(answer);
@@ -1637,10 +1657,6 @@ extern "system" fn list_proc(
                     };
                     let _ = TrackMouseEvent(&mut track);
                 }
-                let point = POINT {
-                    x: lp.0 as i16 as i32,
-                    y: (lp.0 >> 16) as i16 as i32,
-                };
                 if board {
                     list.point_at(match list.spot(point) {
                         Spot::Item(index) => index,
@@ -1652,6 +1668,49 @@ extern "system" fn list_proc(
                 list.point_at(list.hit(point));
             }
             WM_MOUSELEAVE => list.point_at(-1),
+            WM_PAINT if list.quiet.get() => {
+                let (mut part, mut all) = (RECT::default(), RECT::default());
+                let _ = GetUpdateRect(hwnd, Some(&mut part), false);
+                let _ = UnionRect(&mut all, &list.owed.get(), &part);
+                list.owed.set(all);
+                let _ = ValidateRect(Some(hwnd), None);
+                return LRESULT(0);
+            }
+            // The control slides there in steps of 9 pixels and paints each of
+            // them, 33 pictures for one turn of the wheel. Here it is one.
+            WM_VSCROLL | WM_HSCROLL | WM_MOUSEWHEEL | WM_KEYDOWN | LVM_SCROLL
+            | LVM_ENSUREVISIBLE
+                if !list.quiet.replace(true) =>
+            {
+                list.owed.take();
+                let place = || GetScrollPos(hwnd, SB_VERT);
+                let old = place();
+                let result = DefSubclassProc(hwnd, msg, wp, lp);
+                list.quiet.set(false);
+                let part = list.owed.take();
+                if part != RECT::default() {
+                    let _ = InvalidateRect(
+                        Some(hwnd),
+                        (place() == old).then_some(&raw const part),
+                        false,
+                    );
+                    let _ = UpdateWindow(hwnd);
+                }
+                return result;
+            }
+            WM_PAINT => {
+                list.paint(&app.fonts);
+                return LRESULT(0);
+            }
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_LBUTTONDOWN => list.pressed.set(point),
+            frame::BEGIN => {
+                if GetKeyState(VK_LBUTTON.0 as i32) < 0 || cfg!(test) {
+                    let more = crate::key_down(VK_CONTROL) || crate::key_down(VK_SHIFT);
+                    list.start_frame(point, more);
+                }
+                return LRESULT(0);
+            }
             WM_CONTEXTMENU if wp.0 == hwnd.0 as usize => {
                 menu::open(&app, lp);
                 return LRESULT(0);

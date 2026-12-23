@@ -170,7 +170,58 @@ fn navigation() -> Result<()> {
             pump_until("return", || at(&root) && selected(&a) == large);
         }
         a.list.open(&large);
-        pump_until("enter large", || at(&large));
+        pump_until("enter large", || at(&large) && count(&a) == 5000);
+        // Painting calculates the places, clicking asks the control.
+        for zoom in [0, 48, 96, 128, 256] {
+            a.list.set_zoom(zoom);
+            for step in [0, 333, 40_000, 9_000_000, -9_000_000] {
+                unsafe {
+                    SendMessageW(a.list.hwnd, LVM_SCROLL, None, Some(LPARAM(step)));
+                }
+                assert!(a.list.agrees(), "wielkość {zoom}, przewinięcie {step}");
+            }
+        }
+        println!("OK: wyliczone miejsca zgadzają się z kontrolką");
+        // A frame over the first six tiles, then over rows and past the edge.
+        let say = |msg: u32, held: usize, x: i32, y: i32| unsafe {
+            let at = LPARAM((y << 16 | x & 0xffff) as isize);
+            SendMessageW(a.list.hwnd, msg, Some(WPARAM(held)), Some(at));
+        };
+        a.list.set_zoom(96);
+        let (one, two) = (a.list.place(0), a.list.place(1));
+        let below = a
+            .list
+            .place((0..).find(|i| a.list.place(*i).top > one.top).unwrap());
+        say(list::BEGIN, 0, one.left - 2, one.top + 1);
+        say(WM_MOUSEMOVE, 1, two.right, below.top + 5);
+        let names = |wanted: &[usize]| {
+            let all = a.list.names();
+            let wanted: Vec<_> = wanted.iter().map(|i| all[*i].clone()).collect();
+            let chosen: Vec<_> = (a.list.selected().iter())
+                .map(|(p, _)| places::label(p).to_string())
+                .collect();
+            assert_eq!(chosen, wanted);
+        };
+        let line = ((below.top - one.top) > 0)
+            .then(|| (0..).position(|i| a.list.place(i).top > one.top).unwrap());
+        let line = line.unwrap();
+        names(&[0, 1, line, line + 1]);
+        say(WM_MOUSEMOVE, 1, one.right, one.bottom);
+        names(&[0]);
+        say(WM_LBUTTONUP, 0, 0, 0);
+        a.list.set_zoom(0);
+        let row = |i: i32| a.list.place(i);
+        say(list::BEGIN, 0, 300, row(2).top + 3);
+        say(WM_MOUSEMOVE, 1, 340, row(4).top + 3);
+        names(&[2, 3, 4]);
+        say(WM_MOUSEMOVE, 1, 340, 5000);
+        let before = a.list.selected().len();
+        for _ in 0..5 {
+            say(WM_TIMER, list::FRAME_TIMER, 0, 0);
+        }
+        assert!(a.list.selected().len() > before, "ramka przewija listę");
+        say(WM_LBUTTONUP, 0, 0, 0);
+        println!("OK: zaznaczanie własną ramką w kafelkach i na liście");
         a.action(UP)?;
         pump_until("back", || at(&root));
         a.list.open(&empty);
@@ -416,6 +467,45 @@ fn speed() -> Result<()> {
     bench("odczyt Ostatnich (watek)", &|| {
         places::recent();
     });
+    a.list.open(&large);
+    settle(900);
+    let down = |step: isize| unsafe {
+        SendMessageW(a.list.hwnd, LVM_SCROLL, None, Some(LPARAM(step)));
+        let _ = UpdateWindow(a.list.hwnd);
+    };
+    for zoom in [0, 96, 256] {
+        a.list.set_zoom(zoom);
+        settle(400);
+        bench(&format!("obraz, wielkość {zoom}"), &|| {
+            redraw(a.list.hwnd)
+        });
+        bench(&format!("przewijanie, {zoom}"), &|| down(300));
+    }
+    a.list.set_zoom(0);
+    a.list.pick(&["plik-0004.txt"]);
+    settle(200);
+    let row = Cell::new(3);
+    bench("strzałka w dół", &|| unsafe {
+        row.set(row.get() + 1);
+        let key = Some(WPARAM(VK_DOWN.0 as usize));
+        SendMessageW(a.list.hwnd, WM_KEYDOWN, key, Some(LPARAM(1)));
+        let _ = UpdateWindow(a.list.hwnd);
+    });
+    bench("F2: pole gotowe", &|| a.list.rename());
+    bench("litera w polu", &|| unsafe {
+        let letter = Some(WPARAM('x' as usize));
+        SendMessageW(a.list.hwnd, WM_CHAR, letter, Some(LPARAM(1)));
+    });
+    let new = a.list.edited().unwrap();
+    let t = Instant::now();
+    a.list.end_edit(true);
+    while !a.list.names().contains(&new) {
+        let mut msg = MSG::default();
+        if unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+            dispatch(&msg);
+        }
+    }
+    println!("  Enter: nowa nazwa na dysku i na liście {:.2} ms", ms(t));
     std::mem::drop(a);
     finish(hwnd);
     Ok(())
@@ -605,14 +695,16 @@ fn operations_inside() -> Result<()> {
 
     // The same rename through the editor of the control.
     a.list.pick(&["nowa nazwa.txt"]);
+    let start = Instant::now();
     press(VK_F2, false, false);
+    println!("   pole z nazwą po F2 {:?}", start.elapsed());
     unsafe {
-        let edit = HWND(SendMessageW(a.list.hwnd, LVM_GETEDITCONTROL, None, None).0 as *mut _);
-        assert_eq!(text(edit), "nowa nazwa.txt");
+        let edit = a.list.hwnd;
+        assert_eq!(a.list.edited().unwrap(), "nowa nazwa.txt");
         wait(100);
         // Only the name is selected, so typing keeps the extension.
         SendMessageW(edit, WM_CHAR, Some(WPARAM('b' as usize)), Some(LPARAM(1)));
-        assert_eq!(text(edit), "b.txt");
+        assert_eq!(a.list.edited().unwrap(), "b.txt");
         PostMessageW(
             Some(edit),
             WM_KEYDOWN,
@@ -620,7 +712,9 @@ fn operations_inside() -> Result<()> {
             LPARAM(0),
         )?;
     }
+    let start = Instant::now();
     pump_until("edited", || selected(&a).ends_with("b.txt"));
+    println!("   nowa nazwa na liście {:?}", start.elapsed());
     press(VK_Z, true, false);
     pump_until("undone", || names().contains(&"nowa nazwa.txt".into()));
     menu::rename(
@@ -635,7 +729,7 @@ fn operations_inside() -> Result<()> {
     a.list.pick(&["a.txt"]);
     press(VK_F2, false, false);
     unsafe {
-        let edit = HWND(SendMessageW(a.list.hwnd, LVM_GETEDITCONTROL, None, None).0 as *mut _);
+        let edit = a.list.hwnd;
         SendMessageW(edit, WM_CHAR, Some(WPARAM('x' as usize)), Some(LPARAM(1)));
         PostMessageW(
             Some(edit),
@@ -647,6 +741,56 @@ fn operations_inside() -> Result<()> {
     wait(300);
     assert!(from.join("a.txt").exists());
     println!("OK: zmiana nazwy w miejscu (F2, Enter, Escape)");
+
+    // The field keeps to itself, away from the shortcuts of the list.
+    a.list.pick(&["a.txt"]);
+    press(VK_F2, false, false);
+    let tap = |key, ctrl, shift| assert_eq!(a.list.edit_key(key, ctrl, false, shift), Some(true));
+    let say = |letters: &str| {
+        for unit in letters.encode_utf16() {
+            unsafe {
+                let unit = Some(WPARAM(unit as usize));
+                SendMessageW(a.list.hwnd, WM_CHAR, unit, Some(LPARAM(1)));
+            }
+        }
+    };
+    let name = |wanted: &str| assert_eq!(a.list.edited().as_deref(), Some(wanted));
+    tap(VK_HOME, false, false);
+    say("Łąka: 😀");
+    name("Łąka 😀a.txt");
+    tap(VK_LEFT, false, true);
+    tap(VK_X, true, false);
+    name("Łąka a.txt");
+    tap(VK_END, false, false);
+    tap(VK_V, true, false);
+    name("Łąka a.txt😀");
+    tap(VK_BACK, false, false);
+    name("Łąka a.txt");
+    tap(VK_Z, true, false);
+    name("Łąka a.txt😀");
+    tap(VK_A, true, false);
+    tap(VK_DELETE, false, false);
+    name("");
+    assert_eq!(a.list.edit_key(VK_A, true, true, false), Some(false));
+    unsafe {
+        // Up would choose another file.
+        SendMessageW(
+            a.list.hwnd,
+            WM_KEYDOWN,
+            Some(WPARAM(VK_DOWN.0 as usize)),
+            None,
+        );
+    }
+    assert!(selected(&a).ends_with("a.txt"));
+    // Nothing to change without a name, and a click elsewhere ends it.
+    unsafe {
+        let corner = Some(LPARAM(0x7000_0000 | 5));
+        SendMessageW(a.list.hwnd, WM_MBUTTONDOWN, None, corner);
+    }
+    assert!(!a.list.editing());
+    wait(100);
+    assert!(from.join("a.txt").exists());
+    println!("OK: własne pole: pisanie, zaznaczanie, schowek, cofanie, klik obok");
 
     let start = Instant::now();
     a.list.select_all();
@@ -697,12 +841,9 @@ fn operations_inside() -> Result<()> {
 
     press(VK_N, true, true);
     pump_until("new folder", || {
-        selected(&a).ends_with("Nowy folder")
-            && unsafe { SendMessageW(a.list.hwnd, LVM_GETEDITCONTROL, None, None) }.0 != 0
+        selected(&a).ends_with("Nowy folder") && a.list.editing()
     });
-    unsafe {
-        SendMessageW(a.list.hwnd, LVM_CANCELEDITLABEL, None, None);
-    }
+    a.list.end_edit(false);
     println!("OK: nowy folder z edycją nazwy");
 
     // Dropping uses the Shell target of the folder, as a real drag does.
@@ -1111,6 +1252,9 @@ fn sticky() -> Result<()> {
     let last = format!(r"{deep}\Folder 59");
     a.list.open(&last);
     pump_until("ostatni podfolder", || a.list.path() == last);
+    // Folders beside the open one and beside its parents are there as well.
+    let beside = format!(r"{}\Inny 07", chain[1]);
+    pump_until("sąsiednie foldery", || a.sidebar.has(&beside));
     let shown = || {
         a.sidebar
             .sticky_paths()
@@ -1120,7 +1264,7 @@ fn sticky() -> Result<()> {
     };
     let clear = || a.sidebar.caret_row().unwrap() >= a.sidebar.sticky_paths().len() as i32;
     pump_until("przyklejone foldery", || shown().ends_with(&chain));
-    assert!(clear() && unsafe { IsWindowVisible(a.sidebar.strip()) }.as_bool());
+    assert!(clear());
     println!("OK: rodzice głębokiego folderu na górze: {}", shown().len());
 
     // One click on a parent opens it, and it does not hide under its parents.
@@ -1130,11 +1274,11 @@ fn sticky() -> Result<()> {
             .iter()
             .position(|p| p.as_deref() == Some(path))
             .unwrap();
-        let height = client(a.sidebar.strip()).bottom as usize / rows.len();
+        let height = a.px(32) as usize;
         let y = (row * height + height / 2) as isize;
         unsafe {
             SendMessageW(
-                a.sidebar.strip(),
+                a.sidebar.hwnd,
                 WM_LBUTTONDOWN,
                 None,
                 Some(LPARAM(y << 16 | 60)),
@@ -1160,7 +1304,6 @@ fn sticky() -> Result<()> {
     println!("OK: klawiatura nie chowa zaznaczenia");
     unsafe { SendMessageW(tree, WM_VSCROLL, Some(WPARAM(SB_TOP.0 as usize)), None) };
     pump_until("początek", || a.sidebar.sticky_paths().is_empty());
-    assert!(!unsafe { IsWindowVisible(a.sidebar.strip()) }.as_bool());
     // Folders still being added must not pull the tree back.
     wait(400);
     assert!(a.sidebar.sticky_paths().is_empty());

@@ -5,6 +5,7 @@ param(
     [string]$Folder = '',
     [string]$Exe = '',
     [int[]]$Click = @(),       # identyfikatory przyciskow do wcisniecia
+    [int[]]$Keys = @(),        # kody klawiszy dla listy, np. 40,113 (strzalka, F2)
     [int]$Hover = 0,           # identyfikator przycisku pod kursorem
     [int]$Width = 0,
     [int]$Height = 0,
@@ -54,6 +55,10 @@ try {
         [void][Shot]::SendMessage($tree, 0x110B, 9, $item)
         [void][Shot]::PostMessage($h, 0x8003, 0, 0)
         Start-Sleep -Milliseconds 1200
+    }
+    foreach ($key in $Keys) {
+        [void][Shot]::PostMessage([Shot]::GetDlgItem($h, 112), 0x100, $key, 0)
+        Start-Sleep -Milliseconds 200
     }
     if ($Hover) {
         [void][Shot]::PostMessage([Shot]::GetDlgItem($h, $Hover), 0x200, 0, 0x50005)

@@ -3,9 +3,9 @@ use std::cell::RefCell;
 use windows::{
     Win32::{
         Foundation::*,
-        Graphics::{Gdi::*, GdiPlus::*},
+        Graphics::{Dwm::*, Gdi::*, GdiPlus::*},
     },
-    core::{PCWSTR, w},
+    core::{BOOL, PCWSTR, w},
 };
 
 const fn rgb(hex: u32) -> COLORREF {
@@ -26,6 +26,20 @@ pub const ACCENT: COLORREF = rgb(0x2f5bd0);
 pub const FOLDER: COLORREF = rgb(0x5b7fdc);
 pub const ACCENT_INK: COLORREF = rgb(0x1f47b0);
 pub const CLOSE: COLORREF = rgb(0xc42b1c);
+
+// Windows fades a new window in for a quarter of a second, which is longer than
+// opening the folder in it. Here it appears, minimizes and closes at once.
+pub fn at_once(hwnd: HWND) {
+    let yes = BOOL::from(true);
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            &raw const yes as *const _,
+            size_of::<BOOL>() as u32,
+        );
+    }
+}
 
 pub struct Fonts {
     pub ui: HFONT,

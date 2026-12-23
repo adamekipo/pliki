@@ -89,7 +89,7 @@ pub fn load_settings() {
 
 // Comparing prepared keys is a memcmp. Digits sort by value and Polish letters
 // land where the user expects them.
-fn sort_key(name: &str) -> Vec<u8> {
+pub fn sort_key(name: &str) -> Vec<u8> {
     let text: Vec<u16> = name.encode_utf16().collect();
     if text.is_empty() {
         return Vec::new();

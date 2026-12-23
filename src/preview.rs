@@ -1,5 +1,5 @@
 // Shows the chosen file in a large window without starting any program.
-mod image;
+pub mod image;
 mod load;
 mod markdown;
 mod play;
@@ -142,6 +142,7 @@ impl App {
             // The keyboard stays in the list, so arrows go to the next file.
             let extra = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
             let window = make(CLASS, WS_POPUP | WS_CLIPCHILDREN, self.hwnd, extra)?;
+            theme::at_once(window);
             let none = WINDOW_EX_STYLE(0);
             let screen = make(CLASS, WS_CHILD, window, none)?;
             let style = ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_NOHIDESEL;
@@ -651,7 +652,7 @@ impl App {
             Some(Content::Picture(picture, _) | Content::Page(picture, ..)) => {
                 let x = (body.left + body.right - picture.width) / 2;
                 let y = (body.top + body.bottom - picture.height) / 2;
-                list::blit(dc, picture, x, y);
+                list::blit(dc, picture, x, y, false);
             }
             Some(Content::Nothing) => {
                 let text = "Nie da się pokazać tego pliku.";

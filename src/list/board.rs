@@ -18,17 +18,6 @@ pub(super) enum Spot {
     Item(i32),
 }
 
-// The rectangle drawn with the mouse, counted from the top of the page. It
-// starts to work once the pointer has moved far enough.
-#[derive(Clone, Copy)]
-pub(super) struct Frame {
-    from: POINT,
-    // Relative to the window, to follow scrolling.
-    now: POINT,
-    active: bool,
-}
-pub const FRAME_TIMER: usize = 0x4652;
-
 // Positions of everything, counted from the top of the page.
 pub(super) struct Plan {
     counts: [usize; 2],
@@ -114,7 +103,7 @@ impl Plan {
         let found = self.visible().find(|(_, rect)| inside(rect));
         found.map_or(Spot::Nothing, |(i, _)| Spot::Item(i as i32))
     }
-    fn touched(&self, frame: &RECT) -> impl Iterator<Item = i32> {
+    pub(super) fn touched(&self, frame: &RECT) -> impl Iterator<Item = i32> {
         let meets = |r: &RECT| {
             r.left < frame.right
                 && r.right > frame.left
@@ -248,7 +237,7 @@ impl List {
         self.state(index, LVIS_FOCUSED.0, LVIS_FOCUSED.0);
         send(self.hwnd, LVM_ENSUREVISIBLE, index as usize, 0);
     }
-    fn chosen(&self, index: i32) -> bool {
+    pub(super) fn chosen(&self, index: i32) -> bool {
         send(
             self.hwnd,
             LVM_GETITEMSTATE,
@@ -288,102 +277,6 @@ impl List {
         let (name, middle, _) = self.parts(&row);
         x > (name + size.cx).min(middle - self.px(12)) + self.px(6)
     }
-    fn start_frame(&self, point: POINT, keep: bool) {
-        let mut kept = self.kept.borrow_mut();
-        kept.clear();
-        if keep {
-            let all = 0..self.files.borrow().len() as i32;
-            kept.extend(all.filter(|i| self.chosen(*i)));
-        }
-        self.frame.set(Some(Frame {
-            from: POINT {
-                y: point.y + self.offset.get(),
-                ..point
-            },
-            now: point,
-            active: false,
-        }));
-        unsafe {
-            SetCapture(self.hwnd);
-        }
-    }
-    pub(super) fn end_frame(&self) {
-        if self.frame.take().is_some() {
-            unsafe {
-                let _ = KillTimer(Some(self.hwnd), FRAME_TIMER);
-                let _ = ReleaseCapture();
-            }
-            self.repaint();
-        }
-    }
-    fn frame_rect(&self, frame: &Frame) -> RECT {
-        let y = frame.now.y + self.offset.get();
-        RECT {
-            left: frame.from.x.min(frame.now.x),
-            top: frame.from.y.min(y),
-            right: frame.from.x.max(frame.now.x) + 1,
-            bottom: frame.from.y.max(y) + 1,
-        }
-    }
-    fn stretch(&self, mut frame: Frame, now: POINT) {
-        frame.now = now;
-        if !frame.active {
-            let (x, y) = unsafe { (GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG)) };
-            let area = self.frame_rect(&frame);
-            if area.right - area.left <= x && area.bottom - area.top <= y {
-                return;
-            }
-            frame.active = true;
-            unsafe {
-                // Keeps scrolling while the pointer rests outside.
-                SetTimer(Some(self.hwnd), FRAME_TIMER, 30, None);
-            }
-        }
-        self.frame.set(Some(frame));
-        let plan = self.plan();
-        let inside: HashSet<i32> = plan.touched(&self.frame_rect(&frame)).collect();
-        let kept = self.kept.borrow().clone();
-        for (i, _) in plan.visible() {
-            let i = i as i32;
-            // With Ctrl the frame turns the items inside it over.
-            let want = inside.contains(&i) != kept.contains(&i);
-            if want != self.chosen(i) {
-                let state = if want { LVIS_SELECTED.0 } else { 0 };
-                self.state(i, LVIS_SELECTED.0, state);
-            }
-        }
-        self.repaint();
-    }
-    fn draw_frame(&self, dc: HDC, frame: &Frame) {
-        let mut area = self.frame_rect(frame);
-        area.top -= self.offset.get();
-        area.bottom -= self.offset.get();
-        let (w, h) = (area.right - area.left, area.bottom - area.top);
-        let blend = BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as u8,
-            SourceConstantAlpha: 40,
-            ..Default::default()
-        };
-        unsafe {
-            let dot = CreateCompatibleDC(Some(dc));
-            let bitmap = CreateCompatibleBitmap(dc, 1, 1);
-            let old = SelectObject(dot, bitmap.into());
-            let one = RECT {
-                left: 0,
-                top: 0,
-                right: 1,
-                bottom: 1,
-            };
-            theme::fill(dot, &one, theme::ACCENT);
-            let _ = AlphaBlend(dc, area.left, area.top, w, h, dot, 0, 0, 1, 1, blend);
-            SelectObject(dot, old);
-            let _ = DeleteObject(bitmap.into());
-            let _ = DeleteDC(dot);
-            SetDCBrushColor(dc, theme::ACCENT);
-            FrameRect(dc, &area, HBRUSH(GetStockObject(DC_BRUSH).0));
-        }
-    }
-
     fn press(&self, point: POINT, keys: u32, fonts: &Fonts) {
         unsafe {
             let _ = SetFocus(Some(self.hwnd));
@@ -480,6 +373,9 @@ impl List {
             y: (lp.0 >> 16) as i16 as i32,
         };
         let keys = wp.0 as u32;
+        if let Some(answer) = self.frame_message(msg, wp, lp) {
+            return Some(answer);
+        }
         match msg {
             WM_PAINT => self.paint_board(fonts),
             WM_ERASEBKGND => return Some(1),
@@ -517,20 +413,7 @@ impl List {
                 });
             }
             WM_LBUTTONDOWN => self.press(point, keys, fonts),
-            WM_CAPTURECHANGED => self.end_frame(),
-            WM_TIMER if wp.0 == FRAME_TIMER => {
-                if let Some(frame) = self.frame.get() {
-                    let bottom = client(self.hwnd).bottom;
-                    let y = frame.now.y;
-                    let step = (y - y.clamp(0, bottom)).clamp(-self.px(60), self.px(60));
-                    if step != 0 {
-                        self.scroll_to(self.offset.get() + step);
-                        self.stretch(frame, frame.now);
-                    }
-                }
-            }
             WM_LBUTTONUP => {
-                self.end_frame();
                 if let Some((_, index, true)) = self.press.take() {
                     self.select_only(index);
                 }
@@ -556,13 +439,6 @@ impl List {
             }
             // Windows turns it into a request for the menu.
             WM_RBUTTONUP => return Some(unsafe { DefWindowProcW(self.hwnd, msg, wp, lp) }.0),
-            WM_MOUSEMOVE if self.frame.get().is_some() => {
-                if keys & MK_LBUTTON.0 == 0 {
-                    self.end_frame();
-                } else if let Some(frame) = self.frame.get() {
-                    self.stretch(frame, point);
-                }
-            }
             WM_MOUSEMOVE => {
                 if let Some((start, ..)) = self.press.get() {
                     let (x, y) =
@@ -664,9 +540,7 @@ impl List {
                 self.draw_recent(dc, rect, entry, &path, (back, faint, ring), fonts);
             }
         }
-        if let Some(frame) = self.frame.get().filter(|frame| frame.active) {
-            self.draw_frame(dc, &frame);
-        }
+        self.draw_frame(dc);
     }
     fn draw_heading(&self, dc: HDC, rect: &RECT, title: &str, group: usize, fonts: &Fonts) {
         if self.hover.get() == -2 - group as i32 {
@@ -711,22 +585,6 @@ impl List {
             theme::fill(dc, &line, theme::HOVER);
         }
     }
-    fn draw_icon(&self, dc: HDC, list: HIMAGELIST, icon: i32, at: (i32, i32), size: i32, dim: u32) {
-        unsafe {
-            let _ = ImageList_DrawEx(
-                list,
-                icon,
-                dc,
-                at.0,
-                at.1,
-                size,
-                size,
-                COLORREF(CLR_NONE as u32),
-                theme::PAPER,
-                IMAGE_LIST_DRAW_STYLE(ILD_TRANSPARENT.0 | dim),
-            );
-        }
-    }
     fn draw_place(
         &self,
         dc: HDC,
@@ -739,14 +597,11 @@ impl List {
         let plate = theme::inset(rect, self.px(2), self.px(2));
         self.plate(dc, &plate, back, ring);
         let size = self.px(48);
-        let list = self.large.as_ref();
-        let list = list.map_or(self.icons, |l| HIMAGELIST(l.as_raw() as isize));
         let at = (
             plate.left + self.px(6),
             (plate.top + plate.bottom - size) / 2,
         );
-        let dim = if faint { ILD_BLEND50.0 } else { 0 };
-        self.draw_icon(dc, list, self.icon(entry, path), at, size, dim);
+        self.draw_icon(dc, entry, path, at, size, faint);
         let line = self.px(18);
         let lines = 2 + entry.pinned as i32;
         let top = (plate.top + plate.bottom - lines * line) / 2;
@@ -790,12 +645,8 @@ impl List {
     ) {
         self.plate(dc, &rect, back, ring);
         let small = self.px(16);
-        let mut dim = if faint { ILD_BLEND50.0 } else { 0 };
-        if entry.extension() == "lnk" && self.link > 0 {
-            dim |= (self.link as u32) << 8;
-        }
         let at = (rect.left + self.px(8), (rect.top + rect.bottom - small) / 2);
-        self.draw_icon(dc, self.icons, self.icon(entry, path), at, small, dim);
+        self.draw_icon(dc, entry, path, at, small, faint);
         let (from, middle, date) = self.parts(&rect);
         let end = rect.right - self.px(8);
         let part = |left, right| RECT {

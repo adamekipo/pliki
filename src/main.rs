@@ -4,6 +4,7 @@ mod copy;
 mod disk;
 mod drop;
 mod filter;
+mod icons;
 mod jobs;
 mod jump;
 mod list;
@@ -88,6 +89,7 @@ const CARD_TOP: i32 = 100;
 const CARD_MARGIN: i32 = 12;
 const CARD_RADIUS: i32 = 10;
 const TREE_OPEN: u32 = WM_APP + 3;
+const STARTED: u32 = WM_APP + 62;
 const CLASS: PCWSTR = w!("ExplorerRust.Main");
 
 thread_local! {
@@ -263,19 +265,8 @@ impl App {
             }
             let edit = child(110, w!("EDIT"), "", ES_AUTOHSCROLL as u32)?;
             let field = child(filter::FIELD, w!("EDIT"), "", ES_AUTOHSCROLL as u32)?;
-            let tree = child(
-                111,
-                WC_TREEVIEWW,
-                "",
-                TVS_HASBUTTONS
-                    | TVS_LINESATROOT
-                    | TVS_SHOWSELALWAYS
-                    | TVS_FULLROWSELECT
-                    | TVS_NOHSCROLL
-                    | TVS_TRACKSELECT
-                    | WS_CLIPSIBLINGS.0,
-            )?;
-            SendMessageW(tree, WM_SETFONT, Some(WPARAM(fonts.tree.0 as usize)), None);
+            let style = (WS_VSCROLL | WS_CLIPSIBLINGS).0;
+            let tree = child(111, sidebar::class(), "", style)?;
             let sidebar = Sidebar::new(tree, dpi);
             let list = child(
                 112,
@@ -290,7 +281,6 @@ impl App {
                 None,
                 Some(LPARAM(theme::INK.0 as isize)),
             );
-            drop::Target::register(list)?;
             let list = List::new(list, hwnd, dpi);
             Ok(Self {
                 hwnd,
@@ -376,8 +366,11 @@ impl App {
         let pane = Self::pane(self.hwnd, self.dpi);
         self.place_tabs();
         let a = self.areas();
+        // Without SWP_NOCOPYBITS Windows moves the old picture of a button, and by
+        // then a neighbour may already stand in that place.
         let place = |hwnd: HWND, x: i32, y: i32, w: i32, h: i32| unsafe {
-            let _ = MoveWindow(hwnd, x, y, w, h, true);
+            let flags = SWP_NOCOPYBITS | SWP_NOZORDER | SWP_NOACTIVATE;
+            let _ = SetWindowPos(hwnd, None, x, y, w, h, flags);
         };
         let px = |n| self.px(n);
         for (i, id) in [BACK, NEXT, UP].into_iter().enumerate() {
@@ -647,7 +640,10 @@ impl App {
         self.close_preview();
         self.address();
         self.tab_moved();
-        self.focus_list();
+        // The first time takes Windows long, so the start does it at the end.
+        if unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
+            self.focus_list();
+        }
     }
     fn finished(&self, done: jobs::Done) {
         if let Some(record) = done.record {
@@ -775,6 +771,13 @@ impl App {
         }
         let key = VIRTUAL_KEY(msg.wParam.0 as u16);
         let ctrl = key_down(VK_CONTROL);
+        if self.list.editing()
+            && msg.hwnd == self.list.hwnd
+            && let Some(used) =
+                (self.list).edit_key(key, ctrl, key_down(VK_MENU), key_down(VK_SHIFT))
+        {
+            return used;
+        }
         if let Some(used) = self.preview_key(msg.hwnd, key, ctrl) {
             return used;
         }
@@ -820,25 +823,7 @@ impl App {
                 _ => UP,
             });
         } else if key == VK_F6 || key == VK_TAB && msg.hwnd != tree {
-            focus(tree);
-            if self.sidebar.selected().is_none() {
-                unsafe {
-                    SendMessageW(
-                        tree,
-                        TVM_SELECTITEM,
-                        Some(WPARAM(TVGN_CARET as usize)),
-                        Some(LPARAM(
-                            SendMessageW(
-                                tree,
-                                TVM_GETNEXTITEM,
-                                Some(WPARAM(TVGN_ROOT as usize)),
-                                None,
-                            )
-                            .0,
-                        )),
-                    );
-                }
-            }
+            self.sidebar.take_focus();
         } else if msg.hwnd == tree {
             match key {
                 VK_RETURN => self.open_selected(),
@@ -858,8 +843,6 @@ impl App {
                 _ => return menu::shortcut(self, key, ctrl, key_down(VK_SHIFT), alt),
             }
         } else {
-            // The name editor of the list.
-            self.list.rejected.set(key == VK_ESCAPE);
             return false;
         }
         true
@@ -1085,6 +1068,7 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     let (path, name) = *Box::from_raw(lp.0 as *mut (String, String));
                     match menu::rename(hwnd, &path, &name) {
                         Ok(()) => {
+                            let shown = app.list.renamed(&path, &name);
                             let new = std::path::Path::new(&path).with_file_name(&name);
                             let new = new.to_string_lossy().into_owned();
                             app.jobs.remember(jobs::Record {
@@ -1092,7 +1076,9 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                                 steps: vec![jobs::Step::Moved { old: path, new }],
                                 lost: None,
                             });
-                            app.list.want(&name, false);
+                            if shown {
+                                app.list.want(&name, false);
+                            }
                         }
                         Err(e) => menu::report(hwnd, e),
                     }
@@ -1137,44 +1123,18 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 WM_NOTIFY => {
                     let header = &*(lp.0 as *const NMHDR);
-                    if header.hwndFrom == app.sidebar.hwnd && header.code == NM_CUSTOMDRAW {
-                        let event = &*(lp.0 as *const NMTVCUSTOMDRAW);
-                        return LRESULT(app.sidebar.draw(event, &app.fonts, app.dpi) as isize);
-                    }
-                    if header.hwndFrom == app.sidebar.hwnd && header.code == TVN_ITEMEXPANDINGW {
-                        let event = &*(lp.0 as *const NMTREEVIEWW);
-                        if event.action == TVE_EXPAND {
-                            app.sidebar.expand(event.itemNew.hItem);
-                        }
-                    }
                     if header.hwndFrom == app.list.hwnd {
                         if header.code == LVN_ITEMACTIVATE {
                             let _ = PostMessageW(Some(hwnd), OPEN_FILES, WPARAM(0), LPARAM(0));
                         }
                         return LRESULT(app.list.notify(lp, &app.fonts));
                     }
-                    if header.hwndFrom == app.sidebar.hwnd && header.code == NM_CLICK {
-                        let mut hit = TVHITTESTINFO::default();
-                        let _ = GetCursorPos(&mut hit.pt);
-                        let _ = ScreenToClient(header.hwndFrom, &mut hit.pt);
-                        hit.pt.x += app.sidebar.shift();
-                        SendMessageW(
-                            header.hwndFrom,
-                            TVM_HITTEST,
-                            None,
-                            Some(LPARAM(&mut hit as *mut _ as isize)),
-                        );
-                        if hit.hItem != HTREEITEM(0) && !hit.flags.contains(TVHT_ONITEMBUTTON) {
-                            let _ = PostMessageW(Some(hwnd), TREE_OPEN, WPARAM(0), LPARAM(0));
-                        }
-                    }
                 }
                 TREE_OPEN => app.open_selected(),
-                WM_TIMER if wp.0 == sidebar::BRANCH_TIMER => {
-                    let _ = KillTimer(Some(hwnd), sidebar::BRANCH_TIMER);
-                    app.sidebar.ready(hwnd);
+                // Takes Windows tens of milliseconds, so it waits for the picture.
+                STARTED => {
+                    let _ = drop::Target::register(app.list.hwnd);
                 }
-                sidebar::BRANCH_READY => app.sidebar.ready(hwnd),
                 WM_ACTIVATEAPP if wp.0 != 0 && app.list.path() == RECENT => app.list.refresh(),
                 _ => return DefWindowProcW(hwnd, msg, wp, lp),
             }
@@ -1184,7 +1144,20 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     }
 }
 
+#[cfg(test)]
 fn create(start: &str) -> Result<HWND> {
+    let hwnd = build()?;
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+    }
+    unsafe {
+        let _ = PostMessageW(Some(hwnd), STARTED, WPARAM(0), LPARAM(0));
+    }
+    app().unwrap().list.open(start);
+    Ok(hwnd)
+}
+// Makes the whole window without showing it yet.
+fn build() -> Result<HWND> {
     unsafe {
         InitCommonControls();
         theme::start();
@@ -1216,6 +1189,7 @@ fn create(start: &str) -> Result<HWND> {
             Some(instance),
             None,
         )?;
+        theme::at_once(hwnd);
         let app = Rc::new(App::new(hwnd)?);
         APP.with_borrow_mut(|slot| *slot = Some(app.clone()));
         // Apply WM_NCCALCSIZE before the first frame.
@@ -1229,8 +1203,6 @@ fn create(start: &str) -> Result<HWND> {
             SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
         )?;
         app.layout();
-        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
-        app.list.open(start);
         Ok(hwnd)
     }
 }
@@ -1291,9 +1263,22 @@ fn run() -> Result<()> {
         let _ = std::env::set_current_dir(dir);
     }
     setup::sweep_later();
-    create(&start)?;
+    let ready = list::prepare(&start);
+    let hwnd = build()?;
     if let Some(app) = app() {
         app.restore_tabs(&start, std::env::args().len() > 1);
+        // The first picture already has the files in it.
+        app.list.open_ready(&start, ready);
+    }
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        if let Some(app) = app() {
+            // Files first, then the rest of the window, then what is not seen.
+            let _ = UpdateWindow(app.list.hwnd);
+            let _ = RedrawWindow(Some(hwnd), None, None, RDW_UPDATENOW | RDW_ALLCHILDREN);
+            app.focus_list();
+        }
+        let _ = PostMessageW(Some(hwnd), STARTED, WPARAM(0), LPARAM(0));
     }
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
