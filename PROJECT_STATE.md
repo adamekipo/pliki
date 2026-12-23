@@ -5,11 +5,14 @@ Ostatnia aktualizacja: 2026-12-23
 ## Bieżący stan
 
 - Cel użytkownika to prosty, osobisty eksplorator plików w Rust dla Windows 10 x64.
-- Wersja 0.8.0 w Rust i windows-rs, z własną listą plików zamiast widoku Windows. Uruchom `Pliki.exe` z katalogu projektu. Budowanie i testy opisują `TECH_STACK.md` oraz `docs/prototyp.md`.
-- Projekt jest w Gicie na gałęzi `main`, bez zdalnego repozytorium. Tagi: `v0.1.2` przed zmianą wyglądu, `v0.2.0` nowy wygląd na liście Windows, `v0.3.0` własna lista, `v0.4.0` cofanie operacji, `v0.5.0` szybkie kopiowanie i instalator, `v0.6.0` szybkie przenoszenie i trwałe usuwanie, `v0.7.0` Ostatnie jak w Windows, `v0.8.0` przyklejone foldery w drzewie, ramka, PowerShell i powrót do zamkniętego okna.
+- Wersja 0.9.0 w Rust i windows-rs, z własną listą plików zamiast widoku Windows. Uruchom `Pliki.exe` z katalogu projektu. Budowanie i testy opisują `TECH_STACK.md` oraz `docs/prototyp.md`.
+- Projekt jest w Gicie na gałęzi `main` i w publicznym repozytorium https://github.com/adamekipo/pliki (prośba użytkownika z 2026-12-23). Nie wysyłać tam nazw klientów, prywatnych ścieżek ani zrzutów z prawdziwymi folderami. Tagi: `v0.1.2` przed zmianą wyglądu, `v0.2.0` nowy wygląd na liście Windows, `v0.3.0` własna lista, `v0.4.0` cofanie operacji, `v0.5.0` szybkie kopiowanie i instalator, `v0.6.0` szybkie przenoszenie i trwałe usuwanie, `v0.7.0` Ostatnie jak w Windows, `v0.8.0` przyklejone foldery w drzewie, ramka, PowerShell i powrót do zamkniętego okna, `v0.9.0` karty, podgląd, skok do folderu, filtr, rozmiary folderów.
 
 ## Ostatni rezultat
 
+- Wersja 0.9.0 dodała funkcje w osobnych commitach, żeby dało się je wycofać przez `git revert`: karty, podgląd (dwa commity, najpierw cofa się nowszy), skok do folderu, rozmiary folderów, filtr, Claude Code, kopiowanie wielu ścieżek i ukrywanie z Ostatnich. Próba wycofania: bez konfliktu poza filtrem i ukrywaniem, gdzie zostają 1–2 drobne miejsca do ręcznego poprawienia.
+- Podgląd pod spacją obejmuje tylko obrazy, film, dźwięk, PDF, Markdown i pliki tekstowe (decyzja użytkownika). PDF rysuje silnik Windows: 400 stron w 0,34 s, potem 0,11 s, następna strona 5 ms. Własny silnik PDF uznano za zbędny.
+- `tools\release.ps1` tworzy dwa instalatory: `Pliki-instalator-<wersja>.exe` dostrojony do komputera użytkownika i `Pliki-instalator-x64.exe` do udostępniania. Ten drugi trafia do Releases na GitHubie, link w README prowadzi do najnowszego.
 - Drzewo trzyma u góry foldery nadrzędne przewiniętego miejsca (`src/sidebar/sticky.rs`), najwyżej 8 i do 2/5 wysokości. Klik otwiera folder. Bardzo głębokie gałęzie przesuwają się w lewo. Doczytywanie dużych folderów nie cofa już drzewa, gdy użytkownik je przewinął.
 - Przycisk PowerShell w polu adresu otwiera konsolę w bieżącym folderze. Jest wyłączony w Ostatnich i Ten komputer.
 - Start bez wskazanego folderu otwiera folder ostatnio zamkniętego okna (`last.json`), a gdy go nie ma, Ostatnie.
@@ -24,11 +27,11 @@ Ostatnia aktualizacja: 2026-12-23
 - Instalator to ten sam EXE pod nazwą `Wydania\Pliki-instalator-<wersja>.exe`, tworzy go `tools\release.ps1`. Instaluje w `%LOCALAPPDATA%\Programs\Pliki` bez uprawnień administratora. Uruchomienie nowszego instalatora aktualizuje program, także przy otwartych oknach.
 - Opcja domyślnego eksploratora przejmuje foldery, dyski i Win+E w HKCU i przywraca poprzednie wartości po wyłączeniu lub odinstalowaniu.
 - Priorytet użytkownika to skrajna szybkość na jego komputerze. Zasada: wątek okna nie pyta dysku ani powłoki Windows, robią to wątki w tle. Jego folder z 47 plikami PNG otwiera się w ok. 35 ms.
-- `check.ps1` bez ostrzeżeń, testy okna `navigation`, `operations`, `copying`, `moving`, `recents`, `sticky` i `installing` przeszły w release.
+- `check.ps1` bez ostrzeżeń, testy okna `navigation`, `operations`, `copying`, `moving`, `recents`, `sticky`, `installing`, `hide`, `paths`, `filter`, `sizes`, `jump`, `preview::window` i `tabs` przeszły w release.
 
 ## Otwarte sprawy i następny krok
 
-- Na koncie użytkownika działa instalacja: 0.6.0 zainstalował sam i potwierdził Win+E, 0.7.0 i 0.8.0 wgrał agent przez `tools\update.ps1` (2026-12-23). Nie sprawdzono jeszcze otwierania folderów z innych programów ani pełnego odinstalowania z prawdziwego konta.
+- Na koncie użytkownika działa instalacja: 0.6.0 zainstalował sam i potwierdził Win+E, 0.7.0, 0.8.0 i 0.9.0 wgrał agent przez `tools\update.ps1` (2026-12-23). Nie sprawdzono jeszcze otwierania folderów z innych programów ani pełnego odinstalowania z prawdziwego konta.
 - Kosz zostaje bez zmian, użytkownik z niego nie korzysta (decyzja z 2026-12-23). Usuwanie do Kosza 1000 plików luzem trwa ok. 7 s.
 - Plik nie ma podpisu cyfrowego. Skan Defenderem jest czysty, ale braku blokady w przyszłości nie da się zagwarantować bez certyfikatu do podpisywania kodu. Nie dodawać wyjątków w Defenderze.
 - Windows Explorer zostaje dla ikony Explorera na pasku zadań, Kosza, Panelu sterowania, okien „Otwórz/Zapisz” i programów, które uruchamiają `explorer.exe` wprost.
@@ -36,4 +39,6 @@ Ostatnia aktualizacja: 2026-12-23
 - Użytkownik nie potrzebuje: telefonów po kablu, wchodzenia do ZIP jak do folderu, znaczników OneDrive i Dropbox.
 - Ctrl+Z nie cofa trwałego usunięcia, zastąpienia plików nową wersją, wklejania załączników (np. z poczty) ani operacji wykonanych w innych programach.
 - Nie sprawdzono skalowania ekranu innego niż 100% ani dysków sieciowych i USB.
-- Gałąź `szkic/petrol` zawiera niedziałający szkic odrzuconego wariantu „Teczka”.
+- Repozytorium nie ma jeszcze licencji, decyzja należy do użytkownika.
+- Nie sprawdzono na żywo startu Claude Code z przycisku ani wersji x64 na innym komputerze.
+- Gałąź `szkic/petrol` (tylko lokalna) zawiera niedziałający szkic odrzuconego wariantu „Teczka”.

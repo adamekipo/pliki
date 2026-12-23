@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-23 21:18 +0100 — Claude
+<!-- session-id: 65d0d04a-8df2-4bb9-8c54-c6e377457f2d -->
+- Cel: Siedem nowych funkcji w osobnych commitach, wydanie 0.9.0 i publikacja na GitHubie
+- Rezultat: Wersja 0.9.0: karty, podgląd pod spacją (obrazy, film, PDF, Markdown, tekst), skok Ctrl+P, filtr, rozmiary folderów, Claude Code, kopiowanie ścieżek i ukrywanie z Ostatnich. README ze zrzutami na zmyślonych danych.
+- Zmiany: src/tabs.rs, src/preview*, src/jump*, src/filter.rs, src/sizes.rs, src/smoke/*, tools/release.ps1, README.md, docs/obrazy, dokumentacja
+- Weryfikacja: check.ps1 kod 0, 14 testów okna w release przeszło, próba wycofania każdego commitu, zrzuty obejrzane, Defender bez zagrożeń dla obu instalatorów, historia repozytorium przejrzana pod kątem prywatnych danych
+- Otwarte / następny krok: Licencja repozytorium, przycisk Claude Code na żywo, wersja x64 na innym komputerze, skalowanie inne niż 100%
+
 ## 2026-12-23 19:57 +0100 — Claude
 <!-- session-id: 75fbc531-d371-4ee6-b02e-cce662785bc8 -->
 - Cel: Ramka w Ostatnich, przycisk PowerShell, foldery nadrzędne na górze drzewa, start w ostatnio zamkniętym oknie
