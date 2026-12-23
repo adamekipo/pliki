@@ -1,75 +1,107 @@
 # Pliki
 
-Szybki eksplorator plików dla Windows, napisany w Rust. Jeden plik EXE, 1,4 MB, bez uprawnień administratora.
+A fast file explorer for Windows, written in Rust. One 1.5 MB file, no administrator rights, no internet connection.
 
-### [⬇ Pobierz instalator dla Windows (64-bit)](https://github.com/adamekipo/pliki/releases/latest/download/Pliki-instalator-x64.exe)
+### [⬇ Download the installer for Windows (64-bit)](https://github.com/adamekipo/pliki/releases/latest/download/Pliki-instalator-x64.exe)
 
-![Okno programu z kartami, drzewem folderów i miniaturami](docs/obrazy/okno.png)
+[Opis po polsku](README.pl.md)
 
-## Podgląd pod spacją
+![Pliki with tabs, the folder tree and thumbnails](docs/obrazy/okno.png)
 
-Zaznacz plik i naciśnij spację. Zdjęcie, film, PDF, Markdown albo tekst pojawia się od razu, bez uruchamiania Acrobata czy innego programu. Strzałki przechodzą do następnego pliku.
+"Pliki" is Polish for "files". The interface is in Polish.
 
-![Podgląd zdjęcia, filmu, Markdown i PDF](docs/obrazy/podglady.png)
+## Video, 45 seconds
 
-## Jak szybko
+One measured run of each program, side by side and in real time. Pliki finishes after 2 seconds. Its features fill the time Windows Explorer still needs.
 
-Pomiary z laptopa z Windows 10:
+https://github.com/user-attachments/assets/7eb89a25-8d14-4ed4-a7dc-05df99c92fc4
 
-| Co | Czas |
+## Measured against Windows Explorer
+
+Same laptop, same folders, both programs tested in turn. Each time is the median of three to five runs.
+
+| Task | Windows Explorer | Pliki |
+|---|---|---|
+| Copy a folder with 5,000 documents (205 MB) | 34 s | **2.0 s** |
+| Move 5,000 files to another folder | 51 s | **3.4 s** |
+| Open a folder with 5,000 files | 0.40 s | **0.05 s** |
+| Open a folder with 9,000 folders | 0.32 s | **0.05 s** |
+| Fill the screen with thumbnails of 12-megapixel photos | 2.3 s | **0.47 s** |
+| Open a new window in a folder with 5,000 files | 1.4 s | **0.29 s** |
+
+![Bar chart of the same six results](docs/obrazy/porownanie.png)
+
+<details>
+<summary>How the tests were done</summary>
+
+- **Conditions:** the same laptop with Windows 10, Microsoft Defender on for both programs.
+- **Opening and thumbnails:** a separate program sent the command, read the screen up to 60 times a second and noted when the picture stopped changing.
+- **Copying and moving:** the time from Ctrl+V until the last file was in the target folder. Nothing was recorded on screen, because recording slows Windows Explorer down.
+- **Order:** the two programs took turns, so neither always had the warm disk cache.
+- **Moving:** both folders were on the same drive.
+
+Your times will differ with the drive, the number of files and the antivirus program.
+
+</details>
+
+## What works differently
+
+| In Windows Explorer on Windows 10 | In Pliki |
 |---|---|
-| Otwarcie folderu z 47 plikami PNG | ok. 35 ms |
-| Podgląd zdjęcia 24 Mpix | ok. 0,1 s |
-| Podgląd PDF z 400 stronami, pierwszy raz / kolejny | 0,34 s / 0,11 s |
-| Następna strona PDF | ok. 5 ms |
-| Powrót do karty z 5000 plików | ok. 70 ms |
-| Szukanie wśród 175 tysięcy folderów | ok. 14 ms |
-| Skopiowanie 1000 małych plików | poniżej 1 s (przez Windows 3–7 s) |
+| No tabs | Tabs. They come back after a restart |
+| You reach a folder through the tree, a pinned shortcut or its full path | Ctrl+P, a few letters of the name, Enter |
+| The preview pane depends on the programs you have installed | Space shows photos, videos, PDF, Markdown and text in a large window. Arrows go to the next file |
+| Search also goes through all subfolders | Ctrl+F narrows the open folder while you type |
+| Parent folders scroll out of the tree | Parent folders stay at the top of the tree, one click away |
+| Folder sizes are in Properties, one folder at a time | Ctrl+Shift+S counts them all and sorts by size |
+| The menu grows with every program you install | A short menu with file operations. Shift + right click opens the Windows one |
+| A console in the folder takes a few clicks | One button opens PowerShell there, another one Claude Code |
 
-Okno nigdy nie czeka na dysk. Foldery, miniatury i operacje na plikach działają w tle.
+Copy, cut, paste, drag and drop, rename with F2, undo with Ctrl+Z, the Recycle Bin, recent files and frequent folders work the way you know them.
 
-## Co potrafi
+![A photo, a video, a Markdown file and a PDF opened with the space bar](docs/obrazy/podglady.png)
 
-- **Karty.** Kilka projektów w jednym oknie. Po uruchomieniu wracają na miejsce.
-- **Skok do folderu (Ctrl+P).** Wpisz fragment nazwy i naciśnij Enter.
-- **Filtr (Ctrl+F).** Zostawia w folderze tylko pasujące pliki.
-- **Drzewo, które nie gubi miejsca.** Foldery nadrzędne zostają na górze, na jeden klik.
-- **Cofanie (Ctrl+Z).** Cofa kopiowanie, przenoszenie, usuwanie do Kosza i zmianę nazwy.
-- **Ostatnie.** Często używane foldery i ostatnio otwierane pliki, jak w Windows.
-- **Rozmiary folderów (Ctrl+Shift+S).** Pokazuje, co zajmuje miejsce.
-- **Konsola jednym kliknięciem.** PowerShell albo Claude Code w bieżącym folderze.
-- **Domyślny eksplorator.** Na życzenie przejmuje foldery i skrót Win+E, a po odinstalowaniu przywraca poprzednie ustawienia.
+## Where the speed comes from
 
-Pełny opis i lista skrótów: [docs/prototyp.md](docs/prototyp.md).
+- **The window never waits for the disk.** Background threads read folders, thumbnails and file details. The window only draws.
+- **It draws what you can see.** In a folder with 5,000 files that is about 25 rows. The list, the tree, the icons and the rename field are drawn by Pliki, not by Windows controls.
+- **It copies files itself.** Four threads copy at the same time, without a separate round of shell calls for each file. Name conflicts, locked files, system folders and network drives go to Windows, which asks its usual questions.
+- **It reads photos itself.** If a photo has a small copy inside, Pliki shows that one. If not, it scales the photo down while reading it, on all processor threads.
+- **Icons are ready in memory.** Windows Explorer asks other programs for icons and overlays. Pliki draws its own set.
+- **No fade when a window opens.** The Windows animation alone takes about a quarter of a second.
 
-![Widok szczegółów z długością filmu](docs/obrazy/szczegoly.png)
+## Install
 
-## Instalacja
+1. Download and run the installer.
+2. Windows may show "Windows protected your PC", because the file has no paid digital signature. To continue, click **More info**, then **Run anyway**.
+3. Choose whether Pliki should open your folders and the Win+E shortcut.
 
-1. Pobierz instalator i go uruchom.
-2. Windows może pokazać okno „System Windows ochronił ten komputer”, bo plik nie ma płatnego podpisu cyfrowego. Jeśli chcesz kontynuować, kliknij „Więcej informacji”, a potem „Uruchom mimo to”.
-3. Wybierz, czy program ma być domyślnym eksploratorem.
+A newer version installs over the old one. You can uninstall Pliki in Windows Settings, and folders go back to Windows Explorer.
 
-Nowsza wersja instaluje się na starszej. Program odinstalujesz w ustawieniach Windows. Działa na 64-bitowym Windows 10, na którym powstał. Na Windows 11 nie był sprawdzany.
+Pliki sends nothing. History and favourites stay in `%LOCALAPPDATA%\ExplorerRust`.
 
-Program nie łączy się z internetem i nic nie wysyła. Historia i ulubione zostają w `%LOCALAPPDATA%\ExplorerRust`.
+## Good to know
 
-## Budowanie ze źródeł
+- Pliki was built and tested on 64-bit Windows 10. It hasn't been tested on Windows 11.
+- Windows Explorer stays for the desktop, the taskbar, the Recycle Bin and Open/Save windows.
+- Phones connected by cable and OneDrive or Dropbox status marks aren't supported.
+- Screen readers can't read the folder tree yet.
+- Windows still draws the scroll bars, the text inside input fields and the right-click menu.
 
-Potrzebujesz Rust oraz Visual Studio Build Tools z narzędziami C++.
+All shortcuts and features are described in [docs/prototyp.md](docs/prototyp.md) (in Polish).
+
+## Build from source
+
+You need Rust and Visual Studio Build Tools with the C++ tools.
 
 ```powershell
 cargo build --release
 ```
 
-Domyślnie kompilacja jest dostrojona do 64-bitowych procesorów z AVX2. Ustawienie zmienisz w `.cargo/config.toml`.
+The default build is tuned for 64-bit processors with AVX2. You can change that in `.cargo/config.toml`.
 
-Kod używa bezpośrednio Win32 przez [windows-rs](https://github.com/microsoft/windows-rs), bez Electrona i bez przeglądarki. Program powstał z pomocą agentów AI, głównie Claude Code.
+The code calls Win32 directly through [windows-rs](https://github.com/microsoft/windows-rs). It was written with AI agents, mainly Claude Code.
 
-## Licencja
+## Licence
 
-Autor: [adamkowalski.pl](https://adamkowalski.pl). Licencja [MIT](LICENSE). Możesz używać, zmieniać i rozpowszechniać kod, także komercyjnie, pod warunkiem zachowania informacji o autorze.
-
-## In English
-
-**Pliki** ("Files") is a fast file explorer for Windows written in Rust: tabs, instant previews of images, videos, PDF and Markdown with the space bar, fuzzy folder jump, undo for file operations, and a single 1.4 MB EXE. The interface is in Polish.
+Author: [adamkowalski.pl](https://adamkowalski.pl). [MIT licence](LICENSE): use, change and share the code, also commercially, as long as you keep the author's name.

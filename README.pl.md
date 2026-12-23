@@ -1,0 +1,105 @@
+# Pliki
+
+Szybki eksplorator plików dla Windows, napisany w Rust. Jeden plik 1,5 MB, bez uprawnień administratora i bez łączenia się z internetem.
+
+### [⬇ Pobierz instalator dla Windows (64-bit)](https://github.com/adamekipo/pliki/releases/latest/download/Pliki-instalator-x64.exe)
+
+[English description](README.md)
+
+![Pliki z kartami, drzewem folderów i miniaturami](docs/obrazy/okno.png)
+
+## Film, 45 sekund
+
+Po jednym zmierzonym przebiegu każdego programu, obok siebie i w czasie rzeczywistym. Pliki kończą po 2 sekundach. Resztę czasu Eksploratora wypełniają ich funkcje. Napisy w filmie są po angielsku.
+
+https://github.com/user-attachments/assets/7eb89a25-8d14-4ed4-a7dc-05df99c92fc4
+
+## Pomiary wobec Eksploratora Windows
+
+Ten sam laptop, te same foldery, oba programy na zmianę. Każdy czas to mediana z trzech do pięciu prób.
+
+| Zadanie | Eksplorator Windows | Pliki |
+|---|---|---|
+| Skopiowanie folderu z 5000 dokumentów (205 MB) | 34 s | **2,0 s** |
+| Przeniesienie 5000 plików do innego folderu | 51 s | **3,4 s** |
+| Otwarcie folderu z 5000 plików | 0,40 s | **0,05 s** |
+| Otwarcie folderu z 9000 folderów | 0,32 s | **0,05 s** |
+| Wypełnienie ekranu miniaturami zdjęć 12 Mpix | 2,3 s | **0,47 s** |
+| Nowe okno w folderze z 5000 plików | 1,4 s | **0,29 s** |
+
+![Wykres słupkowy tych sześciu wyników](docs/obrazy/porownanie.pl.png)
+
+<details>
+<summary>Jak robiliśmy testy</summary>
+
+- **Warunki:** ten sam laptop z Windows 10, Microsoft Defender włączony dla obu programów.
+- **Otwieranie i miniatury:** osobny program wysyłał polecenie, odczytywał ekran do 60 razy na sekundę i zapisywał, kiedy obraz przestał się zmieniać.
+- **Kopiowanie i przenoszenie:** czas od Ctrl+V do chwili, gdy ostatni plik był w folderze docelowym. Bez nagrywania ekranu, bo nagrywanie spowalnia Eksplorator.
+- **Kolejność:** programy działały na zmianę, żeby żaden nie miał zawsze rozgrzanej pamięci dysku.
+- **Przenoszenie:** oba foldery leżały na tym samym dysku.
+
+U Ciebie czasy będą inne. Zależą od dysku, liczby plików i programu antywirusowego.
+
+</details>
+
+## Co działa inaczej
+
+| W Eksploratorze Windows 10 | W Plikach |
+|---|---|
+| Brak kart | Karty. Po ponownym uruchomieniu wracają na miejsce |
+| Do folderu prowadzi drzewo, przypięty skrót albo pełna ścieżka | Ctrl+P, kilka liter nazwy, Enter |
+| Okienko podglądu zależy od zainstalowanych programów | Spacja pokazuje zdjęcia, filmy, PDF, Markdown i tekst w dużym oknie. Strzałki przechodzą do następnego pliku |
+| Szukanie przegląda też wszystkie podfoldery | Ctrl+F zawęża otwarty folder w trakcie pisania |
+| Foldery nadrzędne znikają z drzewa przy przewijaniu | Foldery nadrzędne zostają na górze drzewa, na jeden klik |
+| Rozmiar folderu jest we Właściwościach, po jednym | Ctrl+Shift+S liczy wszystkie i układa od największego |
+| Menu rośnie z każdym zainstalowanym programem | Krótkie menu z operacjami na plikach. Shift + prawy przycisk otwiera menu Windows |
+| Konsola w folderze wymaga kilku kliknięć | Jeden przycisk otwiera PowerShell, drugi Claude Code |
+
+Kopiowanie, wycinanie, wklejanie, przeciąganie, zmiana nazwy pod F2, cofanie pod Ctrl+Z, Kosz, ostatnie pliki i częste foldery działają tak, jak znasz to z Windows.
+
+![Zdjęcie, film, Markdown i PDF otwarte spacją](docs/obrazy/podglady.png)
+
+## Skąd ta szybkość
+
+- **Okno nigdy nie czeka na dysk.** Foldery, miniatury i szczegóły plików czytają wątki w tle. Okno tylko rysuje.
+- **Rysuje to, co widać.** W folderze z 5000 plików to ok. 25 wierszy. Listę, drzewo, ikony i pole zmiany nazwy rysują Pliki, a nie kontrolki Windows.
+- **Samo kopiuje pliki.** Cztery wątki kopiują jednocześnie, bez osobnej serii wywołań powłoki dla każdego pliku. Zajęte nazwy, zablokowane pliki, foldery systemowe i dyski sieciowe przejmuje Windows ze swoimi pytaniami.
+- **Samo czyta zdjęcia.** Jeśli zdjęcie ma w środku małą kopię, program pokazuje ją. Jeśli nie, zmniejsza zdjęcie już przy odczycie, na wszystkich wątkach procesora.
+- **Ikony są gotowe w pamięci.** Eksplorator pyta inne programy o ikony i znaczniki. Pliki rysują własny zestaw.
+- **Okno pojawia się od razu.** Sama animacja Windows trwa ok. ćwierć sekundy.
+
+## Instalacja
+
+1. Pobierz i uruchom instalator.
+2. Windows może pokazać okno „System Windows ochronił ten komputer”, bo plik nie ma płatnego podpisu cyfrowego. Jeśli chcesz kontynuować, kliknij **Więcej informacji**, a potem **Uruchom mimo to**.
+3. Wybierz, czy Pliki mają otwierać foldery i skrót Win+E.
+
+Nowsza wersja instaluje się na starszej. Program odinstalujesz w Ustawieniach Windows, a foldery wrócą do Eksploratora.
+
+Pliki niczego nie wysyłają. Historia i ulubione zostają w `%LOCALAPPDATA%\ExplorerRust`.
+
+## Warto wiedzieć
+
+- Program powstał i był testowany na 64-bitowym Windows 10. Na Windows 11 nie był sprawdzany.
+- Eksplorator Windows zostaje dla pulpitu, paska zadań, Kosza i okien Otwórz/Zapisz.
+- Program nie obsługuje telefonów po kablu ani znaczników OneDrive i Dropbox.
+- Czytniki ekranu nie odczytują jeszcze drzewa folderów.
+- Windows nadal rysuje paski przewijania, tekst w polach i menu prawego przycisku.
+
+Wszystkie skróty i funkcje opisuje [docs/prototyp.md](docs/prototyp.md).
+
+## Budowanie ze źródeł
+
+Potrzebujesz Rust oraz Visual Studio Build Tools z narzędziami C++.
+
+```powershell
+cargo build --release
+```
+
+Domyślnie kompilacja jest dostrojona do 64-bitowych procesorów z AVX2. Ustawienie zmienisz w `.cargo/config.toml`.
+
+Kod korzysta bezpośrednio z Win32 przez [windows-rs](https://github.com/microsoft/windows-rs). Powstał z pomocą agentów AI, głównie Claude Code.
+
+## Licencja
+
+Autor: [adamkowalski.pl](https://adamkowalski.pl). [Licencja MIT](LICENSE): możesz używać, zmieniać i rozpowszechniać kod, także komercyjnie, pod warunkiem zachowania informacji o autorze.
