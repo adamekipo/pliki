@@ -63,6 +63,13 @@ fn save(name: &str, data: &[u8]) -> io::Result<()> {
     fs::rename(tmp, dir.join(name))
 }
 
+pub fn forget() {
+    for name in ["favorites.json", "visits.json"] {
+        let _ = fs::remove_file(storage().join(name));
+    }
+    let _ = fs::remove_dir(storage());
+}
+
 pub fn favorites() -> Vec<String> {
     serde_json::from_slice(&load("favorites.json")).unwrap_or_default()
 }

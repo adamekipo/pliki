@@ -1069,6 +1069,190 @@ fn copying() -> Result<()> {
     Ok(())
 }
 
+// Installs into the workspace. The registry of the user stays untouched: this
+// process sees its own empty key in its place.
+#[test]
+#[ignore = "wymaga EXPLORER_TEST_ROOT z test_workspace.ps1"]
+fn installing() -> Result<()> {
+    use std::{fs, path::PathBuf};
+    use windows::Win32::System::Registry::*;
+    let root = PathBuf::from(std::env::var("EXPLORER_TEST_ROOT").unwrap());
+    unsafe {
+        OleInitialize(None)?;
+    }
+    let name = HSTRING::from(format!(r"Software\PlikiTest-{}", std::process::id()));
+    let read = |key: &str, value: &str| -> Option<String> {
+        let mut data = [0u16; 1024];
+        let mut size = 2048;
+        let result = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(key),
+                &HSTRING::from(value),
+                RRF_RT_REG_SZ,
+                None,
+                Some(data.as_mut_ptr().cast()),
+                Some(&mut size),
+            )
+        };
+        let end = data.iter().position(|c| *c == 0).unwrap();
+        result
+            .is_ok()
+            .then(|| String::from_utf16_lossy(&data[..end]))
+    };
+    let write = |key: &str, value: &str, text: &str| unsafe {
+        let data: Vec<u16> = text.encode_utf16().chain([0]).collect();
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(key),
+            &HSTRING::from(value),
+            REG_SZ.0,
+            Some(data.as_ptr().cast()),
+            data.len() as u32 * 2,
+        )
+        .ok()
+        .unwrap();
+    };
+    let mut user = HKEY::default();
+    unsafe {
+        RegCreateKeyW(HKEY_CURRENT_USER, &name, &mut user).ok()?;
+        RegOverridePredefKey(HKEY_CURRENT_USER, Some(user)).ok()?;
+    }
+    assert_eq!(read(r"Volatile Environment", "USERNAME"), None);
+
+    let work = || -> Result<()> {
+        let folder = r"Software\Classes\Directory\shell";
+        let drive = r"Software\Classes\Drive\shell";
+        let win_e = r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command";
+        let own = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Pliki";
+        // Somebody was the default before us, for folders only.
+        write(folder, "", "inny");
+        write(&format!(r"{folder}\inny\command"), "", "inny.exe");
+        let setup = setup::Setup {
+            dir: root.join("Programy").join("Pliki"),
+            menu: root.join("Menu Start"),
+        };
+        let exe = setup.dir.join("Pliki.exe");
+        let source = std::env::current_exe().unwrap();
+        assert_eq!(setup.version(), None);
+
+        setup.install(&source, true)?;
+        assert!(fs::read(&exe).unwrap() == fs::read(&source).unwrap());
+        assert_eq!(setup.version().as_deref(), Some(setup::VERSION));
+        assert!(setup.is_default());
+        let quoted = format!("\"{}\"", exe.display());
+        let command = read(&format!(r"{folder}\open\command"), "").unwrap();
+        assert_eq!(command, format!("{quoted} \"%1\""));
+        assert_eq!(read(drive, "").as_deref(), Some("open"));
+        assert_eq!(read(win_e, ""), Some(quoted.clone()));
+        assert_eq!(read(win_e, "DelegateExecute").as_deref(), Some(""));
+        assert_eq!(
+            read(own, "UninstallString"),
+            Some(format!("{quoted} --uninstall"))
+        );
+        let link = places::target(&setup.menu.join("Pliki.lnk")).unwrap();
+        assert!(places::same(&link, &exe.display().to_string()));
+        println!("OK: instalacja, skrót i ustawienie domyślnego programu");
+
+        // An update while the old version is running.
+        fs::write(root.join("nowsza.exe"), b"nowsza wersja").unwrap();
+        #[allow(clippy::zombie_processes)]
+        let mut old = std::process::Command::new(&exe)
+            .args(["smoke::sleeper", "--ignored", "--exact"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        wait(300);
+        setup.install(&root.join("nowsza.exe"), true)?;
+        assert!(old.try_wait().unwrap().is_none());
+        assert_eq!(fs::read(&exe).unwrap(), b"nowsza wersja");
+        assert_eq!(fs::read_dir(&setup.dir).unwrap().count(), 2);
+        old.kill().unwrap();
+        old.wait().unwrap();
+        setup.install(&source, true)?;
+        assert_eq!(fs::read_dir(&setup.dir).unwrap().count(), 1);
+        println!("OK: aktualizacja przy otwartym oknie, stary plik znika później");
+
+        // Windows itself must choose us for a folder.
+        unsafe {
+            let mut classes = HKEY::default();
+            let key = w!(r"Software\Classes");
+            RegOpenKeyExW(HKEY_CURRENT_USER, key, None, KEY_READ, &mut classes).ok()?;
+            RegOverridePredefKey(HKEY_CLASSES_ROOT, Some(classes)).ok()?;
+            for (class, verb) in [
+                (w!("Directory"), PCWSTR::null()),
+                (w!("Directory"), w!("open")),
+                (w!("Drive"), PCWSTR::null()),
+            ] {
+                let mut text = [0u16; 1024];
+                let mut size = 1024;
+                let found = AssocQueryStringW(
+                    ASSOCF_NONE,
+                    ASSOCSTR_COMMAND,
+                    class,
+                    verb,
+                    Some(PWSTR(text.as_mut_ptr())),
+                    &mut size,
+                );
+                let text = String::from_utf16_lossy(&text[..size.max(1) as usize - 1]);
+                println!("   {} -> {found:?} {text}", class.to_string().unwrap());
+                assert_eq!(text, command);
+            }
+            RegOverridePredefKey(HKEY_CLASSES_ROOT, None).ok()?;
+            let _ = RegCloseKey(classes);
+        }
+        println!("OK: Windows wskazuje Pliki dla folderu i dysku");
+
+        // Switching it off brings back exactly what was there.
+        setup.install(&source, false)?;
+        assert!(!setup.is_default());
+        assert_eq!(read(folder, "").as_deref(), Some("inny"));
+        assert_eq!(read(&format!(r"{folder}\open\command"), ""), None);
+        assert_eq!(read(drive, ""), None);
+        assert_eq!(read(win_e, "DelegateExecute"), None);
+        setup.install(&source, true)?;
+        setup.install(&source, true)?;
+        assert_eq!(read(folder, "").as_deref(), Some("open"));
+
+        // A program that took over later keeps its place.
+        write(&format!(r"{drive}\open\command"), "", "nowy.exe");
+        setup.uninstall()?;
+        assert_eq!(
+            read(&format!(r"{drive}\open\command"), "").as_deref(),
+            Some("nowy.exe")
+        );
+        assert_eq!(read(folder, "").as_deref(), Some("inny"));
+        assert_eq!(
+            read(&format!(r"{folder}\inny\command"), "").as_deref(),
+            Some("inny.exe")
+        );
+        assert_eq!(read(own, "DisplayName"), None);
+        assert!(!setup.menu.join("Pliki.lnk").exists());
+        fs::write(setup.dir.join("cudzy.txt"), "x").unwrap();
+        setup.erase().unwrap();
+        assert!(!exe.exists() && setup.dir.join("cudzy.txt").exists());
+        println!("OK: odinstalowanie przywraca poprzednie ustawienia i nie rusza cudzych plików");
+        Ok(())
+    };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+    unsafe {
+        let _ = RegOverridePredefKey(HKEY_CLASSES_ROOT, None);
+        RegOverridePredefKey(HKEY_CURRENT_USER, None).ok()?;
+        let _ = RegCloseKey(user);
+        RegDeleteTreeW(HKEY_CURRENT_USER, &name).ok()?;
+        OleUninitialize();
+    }
+    match result {
+        Ok(result) => result,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+#[test]
+#[ignore = "uruchamiany tylko przez installing"]
+fn sleeper() {
+    std::thread::sleep(Duration::from_secs(20));
+}
+
 // Thumbnails must arrive and stay correct while the view is scrolled away.
 #[test]
 #[ignore = "pomiar, foldery w EXPLORER_SPEED_DIRS rozdzielone znakiem |"]

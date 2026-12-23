@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-23 18:17 +0100 — Claude
+<!-- session-id: 88a70076-109f-4474-9c45-9705427baa47 -->
+- Cel: Szybkie kopiowanie małych plików oraz instalator z aktualizacjami i rolą domyślnego eksploratora
+- Rezultat: Wersja 0.5.0. Instalator w Wydania, Pliki.exe zaktualizowany.
+- Zmiany: src/copy.rs, src/setup.rs, src/jobs.rs, src/main.rs, src/places.rs, src/smoke.rs, build.rs, tools/release.ps1, Cargo.toml, .gitignore, dokumentacja
+- Weryfikacja: check.ps1, testy okna navigation, operations, copying i installing OK w release. Skan Defendera czysty. Zrzuty okien instalatora i dysku C obejrzane.
+- Otwarte / następny krok: Instalacja na prawdziwym koncie, Win+E, pełne odinstalowanie. Plik bez podpisu cyfrowego.
+
 ## 2026-12-23 18:03 +0100 — Claude
 <!-- session-id: d15cb466-644c-44fb-853b-b18c280de8ae -->
 - Cel: Ctrl+Z dla kopiowania, przenoszenia i usuwania

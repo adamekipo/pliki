@@ -7,6 +7,7 @@ mod jobs;
 mod list;
 mod menu;
 mod places;
+mod setup;
 mod shell;
 mod sidebar;
 #[cfg(test)]
@@ -1154,8 +1155,38 @@ fn dispatch(msg: &MSG) {
         }
     }
 }
+// Windows passes a drive as "C:\", where the last quote gets escaped.
+fn start_path(argument: Option<String>) -> String {
+    let Some(mut path) = argument else {
+        return PC.into();
+    };
+    if path.ends_with('"') {
+        path.pop();
+        path.push('\\');
+    }
+    let full = std::path::absolute(&path).unwrap_or_default();
+    [&path, full.to_string_lossy().as_ref()]
+        .into_iter()
+        .find_map(disk::resolve)
+        .unwrap_or_else(|| PC.into())
+}
+#[test]
+fn start_path_understands_windows() {
+    let start = |text: &str| start_path(Some(text.into()));
+    assert_eq!(start_path(None), PC);
+    assert_eq!(start("C:\""), "C:\\");
+    assert_eq!(start(r"C:\"), "C:\\");
+    assert_eq!(start(r"C:\Windows\"), r"C:\Windows");
+    assert_eq!(start(PC), PC);
+}
 fn run() -> Result<()> {
-    create(&std::env::args().nth(1).unwrap_or_else(|| PC.into()))?;
+    let start = start_path(std::env::args().nth(1));
+    // Windows starts us inside the folder, which would block deleting it.
+    if let Some(dir) = std::env::var_os("SystemRoot") {
+        let _ = std::env::set_current_dir(dir);
+    }
+    setup::sweep_later();
+    create(&start)?;
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
         dispatch(&msg);
@@ -1163,6 +1194,9 @@ fn run() -> Result<()> {
     Ok(())
 }
 fn main() -> Result<()> {
+    if setup::handled() {
+        return Ok(());
+    }
     unsafe {
         OleInitialize(None)?;
     }
