@@ -560,6 +560,8 @@ fn isolated(test: &str, inside: fn() -> Result<()>) -> Result<()> {
     Ok(())
 }
 
+mod jump;
+
 fn operations_inside() -> Result<()> {
     use std::{fs, path::Path};
     let root = std::env::var("EXPLORER_TEST_ROOT").unwrap();

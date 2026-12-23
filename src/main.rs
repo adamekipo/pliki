@@ -5,6 +5,7 @@ mod disk;
 mod drop;
 mod filter;
 mod jobs;
+mod jump;
 mod list;
 mod menu;
 mod places;
@@ -65,6 +66,7 @@ const BUTTONS: &[(usize, &str, &str)] = &[
     (COPY, "\u{e8c8}", "Kopiuj ścieżkę"),
     (PIN, "\u{e734}", "Dodaj do ulubionych"),
     (DETAILS, "\u{e8fd}", "Szczegóły"),
+    (jump::BUTTON, "\u{e721}", "Skocz do folderu (Ctrl+P)"),
     (TILES, "\u{eca5}", "Miniatury"),
     (LESS, "\u{e71f}", "Mniejsze miniatury"),
     (MORE, "\u{e8a3}", "Większe miniatury"),
@@ -74,7 +76,7 @@ const BUTTONS: &[(usize, &str, &str)] = &[
 ];
 // Those inside the address field, in their order on screen.
 fn address_buttons() -> impl Iterator<Item = usize> {
-    let elsewhere = |id: &usize| matches!(*id, BACK..=UP | DETAILS..=MORE | MINIMIZE..=CLOSE);
+    let elsewhere = |id: &usize| matches!(*id, BACK..=UP | DETAILS..=MORE | jump::BUTTON..=CLOSE);
     let all = BUTTONS.iter().map(|(id, ..)| *id);
     all.filter(move |id| !elsewhere(id))
 }
@@ -107,6 +109,7 @@ struct App {
     filter: filter::Bar,
     recorder: places::Recorder,
     jobs: jobs::Jobs,
+    jump: jump::Jump,
     transfers: RefCell<Vec<drop::Transfer>>,
     closing: Cell<bool>,
     hover: Cell<usize>,
@@ -306,6 +309,7 @@ impl App {
                 filter: filter::Bar::new(field),
                 recorder: places::Recorder::new(),
                 jobs: jobs::Jobs::default(),
+                jump: jump::Jump::default(),
                 transfers: RefCell::default(),
                 closing: Cell::new(false),
                 hover: Cell::new(0),
@@ -373,6 +377,8 @@ impl App {
             let x = a.card.left + px(38 * i as i32);
             place(self.button(id), x, px(9), px(36), px(34));
         }
+        let x = a.side.right - px(50);
+        place(self.button(jump::BUTTON), x, px(9), px(36), px(34));
         for (i, id) in [CLOSE, MAXIMIZE, MINIMIZE].into_iter().enumerate() {
             let x = client(self.hwnd).right - px(46) * (i as i32 + 1);
             place(self.button(id), x, 0, px(46), px(32));
@@ -513,7 +519,7 @@ impl App {
             MAXIMIZE if unsafe { IsZoomed(self.hwnd) }.as_bool() => "\u{e923}",
             _ => icon,
         };
-        let base = if caption || id <= UP {
+        let base = if caption || id <= UP || id == jump::BUTTON {
             theme::FROST
         } else {
             theme::PAPER
@@ -719,6 +725,7 @@ impl App {
             CONSOLE => self.console(""),
             CLAUDE => self.console("-NoExit -Command claude"),
             UP => self.list.up(),
+            jump::BUTTON => self.show_jump(),
             COPY => {
                 self.address();
                 focus(self.edit);
@@ -763,6 +770,9 @@ impl App {
             return used;
         }
         let alt = key_down(VK_MENU);
+        if let Some(used) = self.jump_key(msg.hwnd, key, ctrl) {
+            return used;
+        }
         let tree = self.sidebar.hwnd;
         if matches!(key, VK_BROWSER_BACK | VK_BROWSER_FORWARD) {
             let _ = self.action(if key == VK_BROWSER_BACK { BACK } else { NEXT });

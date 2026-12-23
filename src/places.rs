@@ -110,11 +110,11 @@ fn storage() -> PathBuf {
     PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA")).join("ExplorerRust")
 }
 
-fn load(name: &str) -> Vec<u8> {
+pub fn load(name: &str) -> Vec<u8> {
     fs::read(storage().join(name)).unwrap_or_default()
 }
 
-fn save(name: &str, data: &[u8]) -> io::Result<()> {
+pub fn save(name: &str, data: &[u8]) -> io::Result<()> {
     let dir = storage();
     fs::create_dir_all(&dir)?;
     let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
@@ -127,6 +127,7 @@ pub fn forget() {
     for name in ["favorites.json", "visits.json", "history.json", "last.json"] {
         let _ = fs::remove_file(storage().join(name));
     }
+    let _ = fs::remove_file(storage().join(crate::jump::FILE));
     let _ = fs::remove_dir(storage());
 }
 
@@ -235,6 +236,14 @@ fn save_history(all: &[Use]) {
     if let Ok(bytes) = serde_json::to_vec(&rows) {
         let _ = save("history.json", &bytes);
     }
+}
+
+// How much each place is used now.
+pub fn weights() -> Vec<(String, f64)> {
+    let _alone = HISTORY_FILE.lock();
+    let now = timestamp(SystemTime::now());
+    let all = history().into_iter();
+    all.map(|u| (u.path.clone(), u.weight_at(now))).collect()
 }
 
 pub fn record(path: &str) {
