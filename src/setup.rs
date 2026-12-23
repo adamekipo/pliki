@@ -457,6 +457,7 @@ fn uninstall() -> Result<()> {
         return Ok(());
     }
     if all {
+        crate::places::remove(crate::tabs::FILE);
         places::forget();
     }
     // A running program cannot delete itself, so a copy finishes the work.

@@ -20,6 +20,8 @@ Ctrl+F albo ikona lejka zawęża otwarty folder do nazw zawierających wpisane f
 
 Okno przesuniesz za pasek z nazwą folderu. Podwójne kliknięcie tego paska maksymalizuje okno.
 
+Ctrl+T albo plus obok tytułu otwiera nową kartę. Środkowy przycisk myszy na folderze otwiera go w karcie w tle, a na karcie ją zamyka. Ctrl+Tab i Ctrl+1–9 przełączają karty, Ctrl+W zamyka, Ctrl+Shift+T przywraca zamkniętą, a przeciąganie zmienia ich kolejność. Każda karta pamięta swoją historię, zaznaczenie i miejsce na liście. Po uruchomieniu bez wskazanego folderu wracają karty z ostatnio zamkniętego okna. Okno otwarte przez inny program na jednym folderze nie zastępuje zapisanych kart.
+
 ## Menu pod prawym przyciskiem
 
 W zwykłym folderze kliknij prawym przyciskiem na liście plików. Menu dla zaznaczenia zawiera m.in. otwieranie, zmianę nazwy, kopiowanie, wycinanie, właściwości i dwa tryby usuwania. Dla pojedynczego pliku możesz wybrać program. Przy wykrytym 7-Zip dostępne są otwarcie w 7-Zip i dodanie do archiwum. Kliknięcie tła otwiera menu tworzenia folderu, wklejania, kopiowania ścieżki i właściwości. Shift + prawy przycisk otwiera menu Windows. „Ostatnie” i „Ten komputer” mają krótsze menu.

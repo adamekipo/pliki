@@ -21,6 +21,7 @@ use windows::{
 };
 
 const OPEN: usize = 1;
+const NEW_TAB: usize = 26;
 const OPEN_WITH: usize = 2;
 const RENAME: usize = 3;
 const COPY: usize = 4;
@@ -81,6 +82,8 @@ impl Popup {
                 menu.line(OPEN, "Otwórz\tEnter")?;
                 if !directory {
                     menu.line(OPEN_WITH, "Otwórz za pomocą…")?;
+                } else {
+                    menu.line(NEW_TAB, "Otwórz w nowej karcie\tŚrodkowy przycisk")?;
                 }
                 if real {
                     menu.line(RENAME, "Zmień nazwę\tF2")?;
@@ -295,6 +298,7 @@ pub(crate) fn execute(app: &App, id: usize) -> Result<()> {
             list.refresh();
         }
         _ if paths.is_empty() => {}
+        NEW_TAB => app.open_tab(&paths[0], true),
         OPEN => app.open_files(),
         HIDE => {
             places::hide(&paths).map_err(|e| Error::new(E_FAIL, e.to_string()))?;

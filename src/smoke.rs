@@ -293,6 +293,8 @@ fn check_menu(a: &App, count: i32) -> Result<()> {
     Ok(())
 }
 
+mod tabs;
+
 // Timings of the UI thread. Every blocked millisecond here is felt by the user.
 #[test]
 #[ignore = "pomiar, wymaga EXPLORER_TEST_ROOT z test_workspace.ps1 -Large"]

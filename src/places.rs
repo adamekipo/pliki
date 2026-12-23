@@ -152,6 +152,10 @@ pub fn last_closed() -> Option<String> {
     there.unwrap_or(false).then_some(path)
 }
 
+pub fn remove(name: &str) {
+    let _ = fs::remove_file(storage().join(name));
+}
+
 pub fn favorites() -> Vec<String> {
     serde_json::from_slice(&load("favorites.json")).unwrap_or_default()
 }

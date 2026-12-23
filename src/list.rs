@@ -51,6 +51,26 @@ pub enum How {
     Next,
     Refresh,
     Ahead,
+    // Another tab, which has its own history.
+    Switch,
+}
+
+// What a tab remembers about its folder.
+#[derive(Clone, Default)]
+pub struct View {
+    pub path: String,
+    back: Vec<String>,
+    next: Vec<String>,
+    chosen: Vec<String>,
+    top: i32,
+}
+impl View {
+    pub fn new(path: &str) -> Self {
+        Self {
+            path: path.into(),
+            ..Default::default()
+        }
+    }
 }
 
 enum Answer {
@@ -202,6 +222,8 @@ pub struct List {
     cache: RefCell<Vec<(String, Files)>>,
     back: RefCell<Vec<String>>,
     next: RefCell<Vec<String>>,
+    // The tab that waits for its folder.
+    entered: RefCell<View>,
     sorts: RefCell<HashMap<String, (Sort, bool)>>,
     // The newest navigation, and the one already shown from memory.
     travel: Cell<u64>,
@@ -308,6 +330,7 @@ impl List {
             cache: RefCell::default(),
             back: RefCell::default(),
             next: RefCell::default(),
+            entered: RefCell::default(),
             sorts: RefCell::default(),
             travel: Cell::new(0),
             shown: Cell::new(0),
@@ -518,6 +541,60 @@ impl List {
             self.go(&path, how);
         }
     }
+    pub fn view(&self) -> View {
+        let files = self.files.borrow();
+        let mut chosen = Vec::new();
+        let mut i = self.next_item(-1, LVNI_SELECTED);
+        while let Some(entry) = files.get(i as usize) {
+            chosen.push(entry.name.clone());
+            i = self.next_item(i, LVNI_SELECTED);
+        }
+        View {
+            path: self.path(),
+            back: self.back.borrow().clone(),
+            next: self.next.borrow().clone(),
+            chosen,
+            top: self.scrolled(),
+        }
+    }
+    pub fn switch(&self, view: View) {
+        *self.back.borrow_mut() = view.back.clone();
+        *self.next.borrow_mut() = view.next.clone();
+        let path = view.path.clone();
+        *self.entered.borrow_mut() = view;
+        self.go(&path, How::Switch);
+    }
+    // Pixels above the visible part.
+    fn scrolled(&self) -> i32 {
+        if self.board.get() {
+            return self.board_top();
+        }
+        if self.zoom.get() > 0 {
+            let mut origin = POINT::default();
+            send(self.hwnd, LVM_GETORIGIN, 0, &mut origin as *mut _ as isize);
+            return origin.y;
+        }
+        let row = send(self.hwnd, LVM_APPROXIMATEVIEWRECT, 1, -1) >> 16;
+        let none = send(self.hwnd, LVM_APPROXIMATEVIEWRECT, 0, -1) >> 16;
+        send(self.hwnd, LVM_GETTOPINDEX, 0, 0) as i32 * (row - none) as i32
+    }
+    fn return_to(&self, view: View) {
+        let names: HashSet<_> = view.chosen.iter().collect();
+        if !self.board.get() && !names.is_empty() {
+            let files = self.files.borrow().clone();
+            let chosen = files
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| names.contains(&f.name));
+            for (n, (i, _)) in chosen.enumerate() {
+                let focused = if n == 0 { LVIS_FOCUSED.0 } else { 0 };
+                let state = LVIS_SELECTED.0 | focused;
+                self.state(i as i32, state, state);
+            }
+        }
+        let step = view.top - self.scrolled();
+        send(self.hwnd, LVM_SCROLL, 0, step as isize);
+    }
     pub fn up(&self) {
         let path = self.path();
         if path == PC || path == RECENT {
@@ -713,6 +790,7 @@ impl List {
                 self.next.borrow_mut().pop();
                 self.back.borrow_mut().push(old.clone());
             }
+            How::Switch => {}
             _ if old != path && !old.is_empty() => {
                 self.back.borrow_mut().push(old.clone());
                 self.next.borrow_mut().clear();
@@ -736,7 +814,9 @@ impl List {
         self.set_columns();
         send(self.hwnd, LVM_SETITEMCOUNT, self.files.borrow().len(), 0);
         self.fit();
-        if let Some(child) = child {
+        if how == How::Switch {
+            self.return_to(self.entered.take());
+        } else if let Some(child) = child {
             self.select_only(child as i32);
         }
         self.show_now();

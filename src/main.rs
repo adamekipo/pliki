@@ -16,6 +16,7 @@ mod sidebar;
 mod sizes;
 #[cfg(test)]
 mod smoke;
+mod tabs;
 mod theme;
 mod work;
 
@@ -114,6 +115,7 @@ struct App {
     jump: jump::Jump,
     transfers: RefCell<Vec<drop::Transfer>>,
     closing: Cell<bool>,
+    tabs: tabs::Tabs,
     hover: Cell<usize>,
     copied: Cell<bool>,
 }
@@ -315,6 +317,7 @@ impl App {
                 jump: jump::Jump::default(),
                 transfers: RefCell::default(),
                 closing: Cell::new(false),
+                tabs: Default::default(),
                 hover: Cell::new(0),
                 copied: Cell::new(false),
             })
@@ -371,6 +374,7 @@ impl App {
     }
     fn layout(&self) {
         let pane = Self::pane(self.hwnd, self.dpi);
+        self.place_tabs();
         let a = self.areas();
         let place = |hwnd: HWND, x: i32, y: i32, w: i32, h: i32| unsafe {
             let _ = MoveWindow(hwnd, x, y, w, h, true);
@@ -642,6 +646,7 @@ impl App {
         self.recorder.later(&self.list.path());
         self.close_preview();
         self.address();
+        self.tab_moved();
         self.focus_list();
     }
     fn finished(&self, done: jobs::Done) {
@@ -781,6 +786,9 @@ impl App {
             return used;
         }
         let tree = self.sidebar.hwnd;
+        if let Some(used) = self.tab_key(key, ctrl, alt) {
+            return used;
+        }
         if matches!(key, VK_BROWSER_BACK | VK_BROWSER_FORWARD) {
             let _ = self.action(if key == VK_BROWSER_BACK { BACK } else { NEXT });
         } else if ctrl && key == VK_L || alt && key == VK_D {
@@ -1001,11 +1009,13 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_ENDSESSION if wp.0 != 0 => {
                 if let Some(app) = app() {
                     places::closed(&app.list.path());
+                    app.save_tabs();
                 }
             }
             WM_CLOSE => {
                 if let Some(app) = app() {
                     places::closed(&app.list.path());
+                    app.save_tabs();
                 }
                 // Finish copying first. Its progress window stays visible.
                 if let Some(app) = app()
@@ -1049,7 +1059,10 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     while let Some(event) = app.list.loaded() {
                         match event {
                             Some(list::Event::Opened) => app.navigated(),
-                            Some(list::Event::Failed(path, error)) => app.failed(&path, error),
+                            Some(list::Event::Failed(path, error)) => {
+                                app.failed(&path, error);
+                                app.tab_failed();
+                            }
                             None => {}
                         }
                     }
@@ -1237,6 +1250,9 @@ fn dispatch(msg: &MSG) {
             return;
         }
     }
+    if app().is_some_and(|app| app.tab_click(msg)) {
+        return;
+    }
     if !app().is_some_and(|app| app.keyboard(msg)) {
         unsafe {
             let _ = TranslateMessage(msg);
@@ -1276,6 +1292,9 @@ fn run() -> Result<()> {
     }
     setup::sweep_later();
     create(&start)?;
+    if let Some(app) = app() {
+        app.restore_tabs(&start, std::env::args().len() > 1);
+    }
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
         dispatch(&msg);

@@ -187,6 +187,9 @@ impl List {
             SetScrollInfo(self.hwnd, SB_VERT, &info, true);
         }
     }
+    pub(super) fn board_top(&self) -> i32 {
+        self.offset.get()
+    }
     pub(super) fn scroll_to(&self, top: i32) {
         let (height, page) = (self.plan().height(), client(self.hwnd).bottom);
         self.offset.set(top.clamp(0, (height - page).max(0)));

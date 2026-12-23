@@ -491,6 +491,18 @@ impl Sidebar {
             .iter()
             .any(|(_, p)| places::same(p, path))
     }
+    // The point as the user sees it, before the picture gets shifted.
+    pub fn folder_at(&self, point: POINT) -> Option<String> {
+        let mut hit = TVHITTESTINFO {
+            pt: POINT {
+                x: point.x + self.shift(),
+                y: point.y,
+            },
+            ..Default::default()
+        };
+        let row = send(self.hwnd, TVM_HITTEST, 0, &mut hit as *mut _ as isize);
+        self.path_of(row).filter(|path| !path.is_empty())
+    }
     pub fn selected(&self) -> Option<String> {
         self.path_of(send(self.hwnd, TVM_GETNEXTITEM, TVGN_CARET as usize, 0))
     }
