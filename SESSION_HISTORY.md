@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-23 21:22 +0100 — Claude
+<!-- session-id: 996d49e5-a981-48d0-872a-e5e3ae971b16 -->
+- Cel: Podpis autora w licencji
+- Rezultat: Autor to adamkowalski.pl w licencji i README
+- Zmiany: LICENSE, README.md, PROJECT_STATE.md
+- Weryfikacja: Treść LICENSE odczytana z GitHuba po wysłaniu
+- Otwarte / następny krok: Przycisk Claude Code na żywo, wersja x64 na innym komputerze, skalowanie inne niż 100%
+
 ## 2026-12-23 21:21 +0100 — Claude
 <!-- session-id: 344dce04-106b-46c0-a4c9-400abe71500f -->
 - Cel: Licencja MIT w repozytorium

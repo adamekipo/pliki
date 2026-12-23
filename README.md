@@ -68,7 +68,7 @@ Kod używa bezpośrednio Win32 przez [windows-rs](https://github.com/microsoft/w
 
 ## Licencja
 
-[MIT](LICENSE). Możesz używać, zmieniać i rozpowszechniać kod, także komercyjnie, pod warunkiem zachowania informacji o autorze.
+Autor: [adamkowalski.pl](https://adamkowalski.pl). Licencja [MIT](LICENSE). Możesz używać, zmieniać i rozpowszechniać kod, także komercyjnie, pod warunkiem zachowania informacji o autorze.
 
 ## In English
 
