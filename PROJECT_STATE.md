@@ -5,12 +5,13 @@ Ostatnia aktualizacja: 2026-12-23
 ## Bieżący stan
 
 - Cel użytkownika to prosty, osobisty eksplorator plików w Rust dla Windows 10 x64.
-- Wersja 0.10.0 w Rust i windows-rs, z własną listą plików zamiast widoku Windows. Uruchom `Pliki.exe` z katalogu projektu. Budowanie i testy opisują `TECH_STACK.md` oraz `docs/prototyp.md`.
+- Wersja 0.10.1 w Rust i windows-rs, z własną listą plików zamiast widoku Windows. Uruchom `Pliki.exe` z katalogu projektu. Budowanie i testy opisują `TECH_STACK.md` oraz `docs/prototyp.md`.
 - Projekt jest w Gicie na gałęzi `main` i w publicznym repozytorium https://github.com/adamekipo/pliki (prośba użytkownika z 2026-12-23). Nie wysyłać tam nazw klientów, prywatnych ścieżek ani zrzutów z prawdziwymi folderami. Tagi: `v0.1.2` przed zmianą wyglądu, `v0.2.0` nowy wygląd na liście Windows, `v0.3.0` własna lista, `v0.4.0` cofanie operacji, `v0.5.0` szybkie kopiowanie i instalator, `v0.6.0` szybkie przenoszenie i trwałe usuwanie, `v0.7.0` Ostatnie jak w Windows, `v0.8.0` przyklejone foldery w drzewie, ramka, PowerShell i powrót do zamkniętego okna, `v0.9.0` karty, podgląd, skok do folderu, filtr, rozmiary folderów, `v0.10.0` własne ikony, drzewo, ramka i zmiana nazwy bez kontrolek Windows.
 
 ## Ostatni rezultat
 
 - Wersja 0.10.0 usuwa rysowanie przez Windows (polecenie użytkownika z 2026-12-23): ikony typów, drzewo, nagłówek kolumn, ramka zaznaczania i pole zmiany nazwy są własne. Programy zachowują obrazek ze swojego pliku. Windows rysuje jeszcze paski przewijania, tekst w polach adresu, filtra i skoku, menu prawego przycisku i dymki.
+- 0.10.1 naprawia podgląd filmów (2026-12-24): pierwsza klatka mieści się w swoim polu, przejście z filmu do następnego pliku trwa ok. 10 ms zamiast 300 (odtwarzacz kończy pracę w tle, a czekają na niego tylko klawisze pracujące na plikach), a strzałki w lewo i w prawo przechodzą między plikami także na końcu rzędu ikon. Pilnuje tego test `preview::films`.
 - Pomiary 0.10.0 wobec Eksploratora na `E:\Temp\Test` (mediany 3–5 prób, Eksplorator → Pliki): skopiowanie 5000 dokumentów (205 MB) 34,1 → 1,96 s, przeniesienie 51,5 → 3,4 s, otwarcie 5000 plików 399 → 52 ms, 9000 folderów 317 → 53 ms, ekran zdjęć 12 Mpix 2284 → 467 ms, nowe okno w folderze z 5000 plików 1403 → 287 ms (0.9.0: 1621). Starsze 58 s dla kopiowania pochodzi z wirtualnego dysku P: i nie nadaje się do publikacji.
 - Kopiowanie jest przy granicy możliwości: 6, 8 i 12 wątków oraz własny odczyt z zapisem nie są szybsze od obecnych 4 wątków z CopyFileExW.
 - Kolejność startu jest celowa: lista, reszta okna, potem fokus i rejestracja przeciągania (`STARTED` w `src/main.rs`), bo te dwa kroki zajmują Windows ok. 50 ms. `theme::at_once` wyłącza animację pojawiania się okna, która trwała ok. 250 ms.
@@ -38,7 +39,7 @@ Ostatnia aktualizacja: 2026-12-23
 - Następny krok: film, nowy opis na GitHubie i historia na LinkedIn (po angielsku, z polskim tłumaczeniem). Na LinkedIn nic nie publikować bez wyraźnej zgody użytkownika.
 - Własne drzewo nie jest widoczne dla czytników ekranu, wcześniej zapewniała to kontrolka Windows.
 - Zmianę z innego programu lista pokazuje po ok. 0,6 s, bo tyle zbiera ją powłoka Windows.
-- Na koncie użytkownika działa instalacja: 0.6.0 zainstalował sam i potwierdził Win+E, 0.7.0, 0.8.0, 0.9.0 i 0.10.0 wgrał agent przez `tools\update.ps1` (2026-12-23). Nie sprawdzono jeszcze otwierania folderów z innych programów ani pełnego odinstalowania z prawdziwego konta.
+- Na koncie użytkownika działa instalacja: 0.6.0 zainstalował sam i potwierdził Win+E, 0.7.0, 0.8.0, 0.9.0, 0.10.0 i 0.10.1 wgrał agent przez `tools\update.ps1` (2026-12-23). Nie sprawdzono jeszcze otwierania folderów z innych programów ani pełnego odinstalowania z prawdziwego konta.
 - Kosz zostaje bez zmian, użytkownik z niego nie korzysta (decyzja z 2026-12-23). Usuwanie do Kosza 1000 plików luzem trwa ok. 7 s.
 - Plik nie ma podpisu cyfrowego. Skan Defenderem jest czysty, ale braku blokady w przyszłości nie da się zagwarantować bez certyfikatu do podpisywania kodu. Nie dodawać wyjątków w Defenderze.
 - Windows Explorer zostaje dla ikony Explorera na pasku zadań, Kosza, Panelu sterowania, okien „Otwórz/Zapisz” i programów, które uruchamiają `explorer.exe` wprost.

@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-24 00:31 +0100 — Claude (Opus 5.6)
+<!-- session-id: bb194071-e8b3-4fe4-bc03-d773b174a7ff -->
+- Cel: Naprawić podgląd filmów wykryty przy nagraniach
+- Rezultat: Wydanie 0.10.1: klatka filmu mieści się w polu, wyjście z filmu ok. 10 ms zamiast 300, strzałki działają na końcu rzędu ikon
+- Zmiany: src/preview.rs, src/preview/play.rs, image.rs, load.rs, src/main.rs, src/smoke/preview.rs
+- Weryfikacja: check.ps1 (19 testów), 15 testów okien, test preview::films cztery razy, oba instalatory czyste w Defenderze
+- Otwarte / następny krok: Film, opis na GitHubie i historia na LinkedIn
+
 ## 2026-12-23 23:59 +0100 — Claude (Opus 5.6)
 <!-- session-id: 78e88fb9-64b3-4176-88db-ac502be126ff -->
 - Cel: Zoptymalizować wszystko i uniezależnić rysowanie od Windows, potem przygotować publikację na GitHub i LinkedIn

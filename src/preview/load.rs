@@ -113,7 +113,10 @@ fn thumbnail(path: &str, room: SIZE, kind: SIIGBF) -> Content {
             .and_then(|item| item.GetImage(room, kind))
     };
     match result {
-        Ok(bitmap) => Content::Picture(picture(bitmap), size_in_pixels(&wide)),
+        Ok(bitmap) => match image::fitted(picture(bitmap), room) {
+            Ok(picture) => Content::Picture(picture, size_in_pixels(&wide)),
+            Err(_) => Content::Nothing,
+        },
         Err(_) => Content::Nothing,
     }
 }

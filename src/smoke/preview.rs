@@ -36,6 +36,54 @@ fn silence() -> Vec<u8> {
     bytes.resize(44 + size as usize, 128);
     bytes
 }
+// A film without any compression: ten seconds, one frame each. Its shape is
+// taller than the screen, so a frame has to be fitted to the height.
+fn film() -> Vec<u8> {
+    let (w, h, frames) = (1200u32, 1000u32, 10u32);
+    let size = w * h * 2;
+    let chunk = |name: &[u8], body: Vec<u8>| {
+        let mut bytes = name.to_vec();
+        bytes.extend((body.len() as u32).to_le_bytes());
+        bytes.extend(body);
+        bytes
+    };
+    let numbers = |all: &[u32]| {
+        all.iter()
+            .flat_map(|n| n.to_le_bytes())
+            .collect::<Vec<u8>>()
+    };
+    let list =
+        |name: &[u8], parts: Vec<Vec<u8>>| chunk(b"LIST", [name.to_vec(), parts.concat()].concat());
+    let main = numbers(&[
+        1_000_000, size, 0, 0x10, frames, 0, 1, size, w, h, 0, 0, 0, 0,
+    ]);
+    let mut stream = b"vidsDIB ".to_vec();
+    stream.extend(numbers(&[
+        0,
+        0,
+        0,
+        1,
+        1,
+        0,
+        frames,
+        size,
+        u32::MAX,
+        0,
+        0,
+        w | h << 16,
+    ]));
+    let format = numbers(&[40, w, h, 1 | 16 << 16, 0, size, 0, 0, 0, 0]);
+    let stream = list(
+        b"strl",
+        vec![chunk(b"strh", stream), chunk(b"strf", format)],
+    );
+    let head = list(b"hdrl", vec![chunk(b"avih", main), stream]);
+    let frame = |n: u32| chunk(b"00db", vec![40 + n as u8 * 8; size as usize]);
+    let film = list(b"movi", (0..frames).map(frame).collect());
+    let index = (0..frames).flat_map(|n| [0x6264_3030, 0x10, 4 + n * (size + 8), size]);
+    let index = chunk(b"idx1", numbers(&index.collect::<Vec<u32>>()));
+    chunk(b"RIFF", [b"AVI ".to_vec(), head, film, index].concat())
+}
 fn document() -> Vec<u8> {
     let objects = [
         "<</Type/Catalog/Pages 2 0 R>>",
@@ -155,6 +203,79 @@ fn window() -> Result<()> {
     pump_until("inny folder", || a.list.path() == root);
     assert_eq!(a.preview_state(), "zamknięty");
     println!("OK: zmiana folderu zamyka podgląd");
+    std::mem::drop(a);
+    finish(hwnd);
+    Ok(())
+}
+
+#[test]
+#[ignore = "wymaga EXPLORER_TEST_ROOT z test_workspace.ps1"]
+fn films() -> Result<()> {
+    let root = std::env::var("EXPLORER_TEST_ROOT").unwrap();
+    let dir = format!(r"{root}\Filmy");
+    std::fs::create_dir(&dir).unwrap();
+    for name in ["1.avi", "2.avi"] {
+        std::fs::write(format!(r"{dir}\{name}"), film()).unwrap();
+    }
+    for name in ["3.txt", "4.txt", "5.txt"] {
+        std::fs::write(format!(r"{dir}\{name}"), "tekst").unwrap();
+    }
+    unsafe {
+        OleInitialize(None)?;
+    }
+    let hwnd = create(&dir)?;
+    let a = app().unwrap();
+    pump_until("folder", || a.list.path() == dir && count(&a) == 5);
+    let press = |key: VIRTUAL_KEY| {
+        dispatch(&MSG {
+            hwnd: a.list.hwnd,
+            message: WM_KEYDOWN,
+            wParam: WPARAM(key.0 as usize),
+            ..Default::default()
+        });
+    };
+    let shows = |text: &str| pump_until(text, || a.preview_state() == text);
+    // One column of icons, where every file ends its row.
+    a.list.set_zoom(96);
+    unsafe {
+        let _ = SetWindowPos(hwnd, None, 0, 0, 1, 900, SWP_NOMOVE | SWP_NOZORDER);
+    }
+    // Unlike a mouse, picking in a test leaves the keyboard focus nowhere.
+    press(VK_HOME);
+    press(VK_SPACE);
+    shows("1.avi: gra true, błąd false");
+    pump_until("klatka", || a.preview_ready());
+    let (picture, body) = a.preview_sizes();
+    println!("INFO klatka {picture:?}, miejsce {body:?}");
+    assert!(picture.0 > 300 && picture.0 <= body.0 && picture.1 <= body.1);
+    println!("OK: klatka filmu mieści się w podglądzie");
+    // Until the next file is on the screen.
+    let arrow = |key: VIRTUAL_KEY, name: &str| {
+        pump_until("sąsiednie pliki", || a.preview_idle());
+        let start = Instant::now();
+        press(key);
+        pump_until(name, || {
+            a.preview_state().starts_with(name) && a.preview_ready()
+        });
+        start.elapsed()
+    };
+    let first = arrow(VK_RIGHT, "2.avi");
+    println!("OK: strzałka w prawo działa na końcu rzędu ikon");
+    shows("2.avi: gra true, błąd false");
+    let second = arrow(VK_RIGHT, "3.txt");
+    let back = arrow(VK_LEFT, "2.avi");
+    shows("2.avi: gra true, błąd false");
+    println!("INFO wyjście z filmu: {first:.1?} {second:.1?}, powrót {back:.1?}");
+    assert!(first.max(second) < Duration::from_millis(100));
+    println!("OK: wyjście z filmu nie zatrzymuje okna");
+    // A key that works on files waits until they are free.
+    press(VK_SPACE);
+    assert_eq!(a.preview_state(), "zamknięty");
+    press(VK_F5);
+    for name in ["1.avi", "2.avi"] {
+        std::fs::remove_file(format!(r"{dir}\{name}")).unwrap();
+    }
+    println!("OK: filmy wolne przed pracą na plikach");
     std::mem::drop(a);
     finish(hwnd);
     Ok(())

@@ -41,11 +41,19 @@ pub struct Player {
     thread: Option<JoinHandle<()>>,
 }
 impl Player {
-    pub fn new(path: &str, screen: HWND) -> Self {
+    // The earlier players use the same screen, so they have to end first.
+    pub fn new(path: &str, screen: HWND, earlier: Vec<JoinHandle<()>>) -> Self {
         let state = Arc::new(State::default());
         state.seek.store(-1, Relaxed);
         let (shared, path, screen) = (state.clone(), path.to_string(), screen.0 as usize);
         let thread = std::thread::spawn(move || {
+            for player in earlier {
+                let _ = player.join();
+            }
+            // Holding an arrow key passes many films in a moment.
+            if shared.stop.load(Relaxed) {
+                return;
+            }
             let _com = Com::new();
             if run(&path, HWND(screen as *mut _), &shared).is_err() {
                 shared.failed.store(true, Relaxed);
@@ -72,17 +80,19 @@ impl Player {
         self.state.ended.store(false, Relaxed);
         self.state.seek.store(place, Relaxed);
     }
-    // Waits a moment for the file to be free, which matters before deleting it.
-    pub fn stop(mut self) {
+    // Windows needs a third of a second to let a film go, so nobody waits here.
+    pub fn stop(mut self) -> Option<JoinHandle<()>> {
         self.state.stop.store(true, Relaxed);
-        let start = Instant::now();
-        while let Some(thread) = &self.thread
-            && !thread.is_finished()
-            && start.elapsed() < Duration::from_millis(400)
-        {
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        self.thread.take();
+        self.thread.take()
+    }
+}
+// Waits a moment for the files to be free, which matters before deleting them.
+pub fn wait(players: Vec<JoinHandle<()>>) {
+    let start = Instant::now();
+    while players.iter().any(|player| !player.is_finished())
+        && start.elapsed() < Duration::from_millis(600)
+    {
+        std::thread::sleep(Duration::from_millis(2));
     }
 }
 impl Drop for Player {

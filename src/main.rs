@@ -637,7 +637,7 @@ impl App {
     fn navigated(&self) {
         self.show_filter(false);
         self.recorder.later(&self.list.path());
-        self.close_preview();
+        self.hide_preview();
         self.address();
         self.tab_moved();
         // The first time takes Windows long, so the start does it at the end.

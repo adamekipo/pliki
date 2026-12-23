@@ -4,7 +4,7 @@ use crate::work::Picture;
 use windows::{
     Win32::{
         Foundation::*,
-        Graphics::Imaging::*,
+        Graphics::{Gdi::HPALETTE, Imaging::*},
         System::Com::{
             CLSCTX_INPROC_SERVER, CoCreateInstance,
             StructuredStorage::{PROPVARIANT, PropVariantToUInt16},
@@ -113,6 +113,38 @@ fn load(path: &str, room: SIZE, small: bool) -> Result<(Picture, u32, u32)> {
         let picture = pixels(&source)?;
         let (w, h) = if aside { (h, w) } else { (w, h) };
         Ok((picture, w, h))
+    }
+}
+
+// Windows fits a frame of a film only to the longer side of the place.
+pub fn fitted(picture: Picture, room: SIZE) -> Result<Picture> {
+    let (w, h) = (picture.width as f64, picture.height as f64);
+    let scale = (room.cx as f64 / w).min(room.cy as f64 / h);
+    if scale >= 1. {
+        return Ok(picture);
+    }
+    let fit = |n: f64| ((n * scale).round() as u32).max(1);
+    unsafe {
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let alpha = if picture.alpha {
+            WICBitmapUsePremultipliedAlpha
+        } else {
+            WICBitmapIgnoreAlpha
+        };
+        let whole = factory.CreateBitmapFromHBITMAP(picture.bitmap, HPALETTE::default(), alpha)?;
+        let scaler = factory.CreateBitmapScaler()?;
+        scaler.Initialize(&whole, fit(w), fit(h), WICBitmapInterpolationModeFant)?;
+        let colors = factory.CreateFormatConverter()?;
+        colors.Initialize(
+            &scaler,
+            &GUID_WICPixelFormat32bppPBGRA,
+            WICBitmapDitherTypeNone,
+            None,
+            0.,
+            WICBitmapPaletteTypeCustom,
+        )?;
+        pixels(&colors.cast()?)
     }
 }
 

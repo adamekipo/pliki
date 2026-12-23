@@ -14,6 +14,7 @@ use play::Player;
 use std::{
     cell::{Cell, RefCell},
     sync::atomic::{AtomicU64, Ordering::Relaxed},
+    thread::JoinHandle,
 };
 use windows::{
     Win32::{
@@ -61,6 +62,8 @@ pub struct Preview {
     ready: RefCell<Vec<(Key, Content)>>,
     asked: RefCell<Vec<Key>>,
     player: RefCell<Option<Player>>,
+    // Stopped players that may still hold their files.
+    leaving: RefCell<Vec<JoinHandle<()>>>,
     page: Cell<u32>,
     wheel: Cell<i32>,
     following: Cell<bool>,
@@ -102,7 +105,8 @@ impl App {
         self.load_preview();
         if sound {
             let screen = self.preview.screen.get();
-            *self.preview.player.borrow_mut() = Some(Player::new(&path, screen));
+            let earlier = self.preview.leaving.take();
+            *self.preview.player.borrow_mut() = Some(Player::new(&path, screen, earlier));
         }
         let window = self.preview.window.get();
         unsafe {
@@ -402,14 +406,21 @@ impl App {
     }
     fn stop_player(&self) {
         let player = self.preview.player.borrow_mut().take();
-        if let Some(player) = player {
-            player.stop();
+        if let Some(thread) = player.and_then(Player::stop) {
+            let mut leaving = self.preview.leaving.borrow_mut();
+            leaving.retain(|thread| !thread.is_finished());
+            leaving.push(thread);
         }
         unsafe {
             let _ = ShowWindow(self.preview.screen.get(), SW_HIDE);
         }
     }
+    // Closes the window and waits until the file can be moved or deleted.
     pub fn close_preview(&self) {
+        self.hide_preview();
+        play::wait(self.preview.leaving.take());
+    }
+    pub fn hide_preview(&self) {
         if !self.previewing() {
             return;
         }
@@ -464,6 +475,13 @@ impl App {
                 self.show_preview();
                 return Some(true);
             }
+            let moves = matches!(
+                key,
+                VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_CONTROL | VK_SHIFT | VK_MENU
+            );
+            if !moves && !self.preview.leaving.borrow().is_empty() {
+                play::wait(self.preview.leaving.take());
+            }
             return None;
         }
         if !list && !text {
@@ -472,7 +490,7 @@ impl App {
         match key {
             VK_SPACE | VK_ESCAPE => {
                 self.focus_list();
-                self.close_preview();
+                self.hide_preview();
                 Some(true)
             }
             VK_CONTROL | VK_SHIFT | VK_MENU => None,
@@ -491,8 +509,11 @@ impl App {
                 self.scroll_preview(line.0, 1);
                 Some(true)
             }
+            // Among icons up and down change the row, but the next file is always
+            // to the right, also behind the end of a row.
             VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT
-                if self.list.zoom() == 0 && !self.list.on_board() =>
+                if !self.list.on_board()
+                    && (self.list.zoom() == 0 || matches!(key, VK_LEFT | VK_RIGHT)) =>
             {
                 self.list
                     .step(matches!(key, VK_DOWN | VK_RIGHT), load::supported);
@@ -553,7 +574,7 @@ impl App {
         };
         let main = hwnd == self.preview.window.get();
         if main && unsafe { PtInRect(&self.close_button(), point) }.as_bool() {
-            return self.close_preview();
+            return self.hide_preview();
         }
         let line = self.play_line();
         if let Some(player) = &*self.preview.player.borrow() {
@@ -737,6 +758,21 @@ impl App {
                 .as_ref()
                 .is_some_and(|c| c.0.2 == self.preview.page.get())
     }
+    // Whether the neighbours have been read too.
+    #[cfg(test)]
+    pub fn preview_idle(&self) -> bool {
+        self.preview_ready() && self.preview.asked.borrow().is_empty()
+    }
+    // The picture and the place for it.
+    #[cfg(test)]
+    pub fn preview_sizes(&self) -> ((i32, i32), (i32, i32)) {
+        let body = self.preview_body();
+        let picture = match self.preview.content.borrow().as_ref().map(|c| &c.1) {
+            Some(Content::Picture(picture, _)) => (picture.width, picture.height),
+            _ => (0, 0),
+        };
+        (picture, (body.right - body.left, body.bottom - body.top))
+    }
     #[cfg(test)]
     pub fn preview_state(&self) -> String {
         let Some((path, _)) = self.preview.shown.borrow().clone() else {
@@ -789,7 +825,7 @@ extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             WM_TIMER => app.tick_preview(),
             WM_LBUTTONDOWN => app.click_preview(hwnd, lp),
             WM_MOUSEWHEEL => app.wheel_preview((wp.0 >> 16) as i16 as i32),
-            WM_CLOSE => app.close_preview(),
+            WM_CLOSE => app.hide_preview(),
             WM_CTLCOLORSTATIC => {
                 let dc = HDC(wp.0 as *mut _);
                 SetTextColor(dc, theme::INK);
