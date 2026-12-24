@@ -5,6 +5,30 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-24 08:45 +0100 — Claude Code (Opus 5.6)
+<!-- session-id: 6a81a6cb-1d4b-45d8-b0fe-6e803287e77e -->
+- Cel: Wstawić publikację na LinkedIn od nowa bez parametrów komputera
+- Rezultat: Stara publikacja usunięta na polecenie użytkownika. Nowa: https://www.linkedin.com/feed/update/urn:li:activity:7541770560675115009/ z poprawionym filmem, miniaturą, opisem alternatywnym i polskim tłumaczeniem w dwóch komentarzach.
+- Zmiany: SESSION_HISTORY.md; kod programu bez zmian.
+- Weryfikacja: Strona odczytana po publikacji: pełny tekst, dwa komentarze, brak parametrów sprzętu. Stary adres: nie znaleziono publikacji.
+- Otwarte / następny krok: Starsze wersje plików w historii git nadal zawierają parametry komputera; nadpisanie historii czeka na zgodę użytkownika.
+
+## 2026-12-24 08:43 +0100 — Claude Code (Opus 5.6)
+<!-- session-id: 8b722063-eb7d-4b8f-9208-cb7e2aa34e7b -->
+- Cel: Wygenerować dwa próbne kadry animacji
+- Rezultat: Kadr anime i kadr mrocznej akcji gotowe, Nina rozpoznawalna w obu stylach. Koszt 14 kredytów Figma Weave.
+- Zmiany: docs/animacja/kadry (2 pliki PNG), PROJECT_STATE.md, SESSION_HISTORY.md; kod programu bez zmian.
+- Weryfikacja: Oba kadry obejrzane, 1344x756. Do poprawy zegar i czerwone plamy.
+- Otwarte / następny krok: Ocena kadrów przez użytkownika, karta postaci, wybór źródła kredytów na wideo.
+
+## 2026-12-24 08:40 +0100 — Claude Code (Opus 5.6)
+<!-- session-id: 18ccb6ef-0abf-420c-a43c-8eb2db7f47d0 -->
+- Cel: Zostawić dwa wybrane style i napisać scenariusz animacji
+- Rezultat: Wybrane style: anime i mroczna akcja. Szkic scenariusza na 10 ujęć, ok. 45 s. Skill anime-cel odinstalowany.
+- Zmiany: docs/animacja/scenariusz.md, PROJECT_STATE.md, SESSION_HISTORY.md; kod programu bez zmian.
+- Weryfikacja: Liczby w scenariuszu zgodne z PROJECT_STATE.md; lista skilli sprawdzona po odinstalowaniu.
+- Otwarte / następny krok: Akceptacja scenariusza i zgoda na dwa próbne kadry.
+
 ## 2026-12-24 08:39 +0100 — Claude Code (Opus 5.6)
 <!-- session-id: 58b3a0c9-9c5c-4157-a20a-6e58aa09aaa1 -->
 - Cel: Usunąć parametry komputera z opublikowanych materiałów
@@ -40,7 +64,7 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 ## 2026-12-24 01:04 +0100 — Claude Code (Opus 5.6)
 <!-- session-id: 8a6eb61e-7243-4d38-a074-8f1a3109a194 -->
 - Cel: Opublikować historię Plików z filmem na LinkedIn i GitHubie
-- Rezultat: Publikacja na LinkedIn jest dostępna publicznie: https://lnkd.in/p/dHmeaTaE. Tekst po angielsku, film 45 s z miniaturą i opisem alternatywnym, polskie tłumaczenie w dwóch komentarzach. README po angielsku i po polsku z filmem i wykresem jest na GitHubie.
+- Rezultat: Publikacja na LinkedIn jest dostępna publicznie: https://www.linkedin.com/feed/update/urn:li:activity:7541770560675115009/ (pierwsza wersja usunięta). Tekst po angielsku, film 45 s z miniaturą i opisem alternatywnym, polskie tłumaczenie w dwóch komentarzach. README po angielsku i po polsku z filmem i wykresem jest na GitHubie.
 - Zmiany: PROJECT_STATE.md, SESSION_HISTORY.md; kod programu bez zmian.
 - Weryfikacja: Odczytana strona publikacji: pełny tekst, film i oba komentarze; strona GitHub z filmem i obrazami sprawdzona w Chrome.
 - Otwarte / następny krok: Zebrać uwagi czytelników, zwłaszcza o wolnych folderach. Bez testu na Windows 11, instalator bez podpisu.
