@@ -5,6 +5,30 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-24 08:39 +0100 — Claude Code (Opus 5.6)
+<!-- session-id: 58b3a0c9-9c5c-4157-a20a-6e58aa09aaa1 -->
+- Cel: Usunąć parametry komputera z opublikowanych materiałów
+- Rezultat: Parametry usunięte z tekstu i komentarzy na LinkedIn, README, wykresów, opisu wydania 0.10.0 i plików projektu. README ma nowy film bez tych danych. Usunięte cztery katalogi testowe z E:\Temp.
+- Zmiany: README.md, README.pl.md, AGENTS.md, TECH_STACK.md, SESSION_HISTORY.md, docs/obrazy, .cargo/config.toml (target-cpu=x86-64-v3)
+- Weryfikacja: check.ps1 kod 0, 20 testów; strona LinkedIn odczytana po zapisie; klatki filmu obejrzane
+- Otwarte / następny krok: Film na LinkedIn i starsze wersje w historii git czekają na decyzję użytkownika.
+
+## 2026-12-24 08:38 +0100 — Claude Code (Opus 5.6)
+<!-- session-id: f26566f5-6ef6-48f5-95d9-145fe735ca4c -->
+- Cel: Pokazać przykładowe obrazy ze skilli do wyboru stylu animacji
+- Rezultat: Zebrano siedem próbek stylu z repozytoriów skilli; najbliżej anime są filmy z modelu wideo (canghe-manga-style-video).
+- Zmiany: SESSION_HISTORY.md; kod programu bez zmian.
+- Weryfikacja: Próbki obejrzane; pochodzą od autorów skilli, nic nie wygenerowano.
+- Otwarte / następny krok: Użytkownik wybiera styl, potem próbny kadr i scenariusz.
+
+## 2026-12-24 08:36 +0100 — Claude Code (Opus 5.6)
+<!-- session-id: bc576920-d1de-4172-b983-3c1c0afe69c0 -->
+- Cel: Zainstalować skille anime i znaleźć styl zamiast odrzuconego anime-cel
+- Rezultat: Pięć skilli zainstalowanych globalnie. Użytkownik odrzucił wygląd anime-cel. Wybrana droga: generowane kadry i ujęcia, montaż w HyperFrames.
+- Zmiany: PROJECT_STATE.md, SESSION_HISTORY.md; kod programu bez zmian.
+- Weryfikacja: Skille widoczne w sesji, próbny render anime-cel działa. Modele i ceny odczytane z Figma Weave; nic nie wygenerowano.
+- Otwarte / następny krok: Zgoda użytkownika na próbny kadr, potem scenariusz.
+
 ## 2026-12-24 08:33 +0100 — Claude Code (Opus 5.6)
 <!-- session-id: 45548c5d-b037-43c0-aa71-7acd678aa0f0 -->
 - Cel: Znaleźć i zainstalować skille do animacji w stylu anime o Plikach

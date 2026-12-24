@@ -8,6 +8,12 @@ Szybki eksplorator plików dla Windows, napisany w Rust. Jeden plik 1,5 MB, bez 
 
 ![Pliki z kartami, drzewem folderów i miniaturami](docs/obrazy/okno.png)
 
+## Film, 45 sekund
+
+Po jednym zmierzonym przebiegu każdego programu, obok siebie i w czasie rzeczywistym. Pliki kończą po 2 sekundach. Resztę czasu Eksploratora wypełniają ich funkcje. Napisy w filmie są po angielsku.
+
+https://github.com/user-attachments/assets/7eb89a25-8d14-4ed4-a7dc-05df99c92fc4
+
 ## Pomiary wobec Eksploratora Windows
 
 Ten sam laptop, te same foldery, oba programy na zmianę. Każdy czas to mediana z trzech do pięciu prób.
