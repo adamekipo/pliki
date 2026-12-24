@@ -1,6 +1,6 @@
 [package]
 name = "explorer-rust"
-version = "0.12.0"
+version = "0.13.0"
 license = "MIT"
 edition = "2024"
 
@@ -18,16 +18,21 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_GdiPlus",
     "Win32_Graphics_Imaging",
     "Win32_Media_MediaFoundation",
+    "Win32_Security",
     "Win32_Storage_EnhancedStorage",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_DataExchange",
     "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Ole",
+    "Win32_System_Power",
     "Win32_System_Registry",
+    "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_System_Time",
@@ -43,10 +48,7 @@ windows = { version = "0.62", features = [
 ] }
 
 [dev-dependencies]
-windows = { version = "0.62", features = [
-    "Win32_Security",
-    "Win32_System_StationsAndDesktops",
-] }
+windows = { version = "0.62", features = ["Win32_System_StationsAndDesktops"] }
 
 [profile.release]
 lto = "thin"

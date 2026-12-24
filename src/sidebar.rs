@@ -4,6 +4,7 @@ use crate::{
     disk::{self, PC, RECENT},
     places,
     theme::{self, Fonts},
+    watch::{self, Watch, key},
 };
 mod tree;
 use std::{
@@ -33,6 +34,8 @@ use windows::{
 };
 
 const BRANCH_READY: u32 = WM_APP + 6;
+const TOLD: u32 = WM_APP + 15;
+const TIMER: usize = 1;
 const CLASS: PCWSTR = w!("PlikiDrzewo");
 
 fn dropbox() -> Option<String> {
@@ -62,6 +65,7 @@ pub struct Sidebar {
     tree: RefCell<Tree>,
     sender: mpsc::Sender<Contents>,
     receiver: mpsc::Receiver<Contents>,
+    told: Watch,
     // The place under the pointer, counted from the top of the window.
     hover: Cell<Option<usize>>,
     // Stay with the open folder, until the user scrolls away from it.
@@ -73,8 +77,9 @@ pub struct Sidebar {
 
 struct Contents {
     id: usize,
-    path: String,
     folders: Vec<String>,
+    // Shown so far, but no longer there.
+    gone: HashSet<String>,
 }
 
 // What is at a point.
@@ -84,14 +89,11 @@ struct Spot {
     arrow: bool,
 }
 
-fn key(path: &str) -> String {
-    path.trim_end_matches('\\').to_lowercase()
-}
-
 fn subfolders(path: &str) -> Vec<String> {
-    let Ok(items) = fs::read_dir(path) else {
+    let Ok(items) = fs::read_dir(disk::wide_path(path)) else {
         return Vec::new();
     };
+    let path = path.trim_end_matches('\\');
     let mut all: Vec<_> = items
         .flatten()
         .filter_map(|entry| {
@@ -101,7 +103,8 @@ fn subfolders(path: &str) -> Vec<String> {
             {
                 return None;
             }
-            entry.path().into_os_string().into_string().ok()
+            let name = entry.file_name().into_string().ok()?;
+            Some(format!(r"{path}\{name}"))
         })
         .collect();
     // The same order as in the list.
@@ -154,13 +157,15 @@ impl Sidebar {
             tree: RefCell::new(tree),
             sender,
             receiver,
+            told: Watch::new(hwnd, TOLD, true),
             hover: Cell::new(None),
             follow: Cell::new(true),
             turned: Cell::new(0),
             slid: Cell::new(None),
             typed: RefCell::default(),
         };
-        bar.read_drives(places::favorites());
+        bar.update_drives();
+        bar.update_favorites(places::favorites());
         bar
     }
     fn px(&self, n: i32) -> i32 {
@@ -169,16 +174,26 @@ impl Sidebar {
     fn height(&self) -> i32 {
         self.px(32)
     }
-    fn read_drives(&self, favorites: Vec<String>) {
-        let mut tree = self.tree.borrow_mut();
-        tree.drop_drives();
-        let drives = tree.drives;
-        for root in places::drives() {
-            tree.branch(drives, &root);
+    // Drives come and go. Those that stay keep their open folders.
+    pub fn update_drives(&self) {
+        let roots: Vec<_> = places::drives().collect();
+        {
+            let mut tree = self.tree.borrow_mut();
+            let drives = tree.drives;
+            if tree.same(drives, &roots) {
+                return;
+            }
+            for id in tree.nodes[drives].kids.clone() {
+                if !roots.contains(&tree.nodes[id].path) {
+                    tree.cut(id);
+                }
+            }
+            let kids = roots.iter().map(|root| tree.branch(drives, root)).collect();
+            tree.nodes[drives].kids = kids;
+            tree.nodes[drives].open = true;
+            tree.unroll();
         }
-        tree.nodes[drives].open = true;
-        drop(tree);
-        self.update_favorites(favorites);
+        self.changed();
     }
     pub fn update_favorites(&self, paths: Vec<String>) {
         let mut tree = self.tree.borrow_mut();
@@ -246,19 +261,43 @@ impl Sidebar {
         self.changed();
     }
     fn read(&self, id: usize) {
-        let path = {
+        {
             let node = &mut self.tree.borrow_mut().nodes[id];
             if node.asked || !Path::new(&node.path).is_absolute() || !node.more {
                 return;
             }
             node.asked = true;
-            node.path.clone()
+        }
+        self.fetch(id);
+        // The folders are listened to from before the reading on.
+        let tree = self.tree.borrow();
+        let all = tree.read();
+        self.told
+            .set(all.iter().map(|id| tree.nodes[*id].path.as_str()));
+    }
+    // One reading of a folder at a time. A change during it asks for another.
+    fn fetch(&self, id: usize) {
+        let (path, kids) = {
+            let mut tree = self.tree.borrow_mut();
+            let node = &mut tree.nodes[id];
+            node.stale = node.reading;
+            if std::mem::replace(&mut node.reading, true) {
+                return;
+            }
+            let (path, kids) = (node.path.clone(), node.kids.clone());
+            let kids: Vec<_> = kids.iter().map(|id| tree.nodes[*id].path.clone()).collect();
+            (path, kids)
         };
         let sender = self.sender.clone();
         let window = self.hwnd.0 as usize;
         std::thread::spawn(move || {
             let folders = subfolders(&path);
-            if sender.send(Contents { id, path, folders }).is_ok() {
+            let left: HashSet<_> = folders.iter().map(|path| key(path)).collect();
+            // A hidden folder is not among them either, but it is still there.
+            let gone = |path: &String| !left.contains(&key(path)) && watch::gone(path);
+            let gone = kids.into_iter().filter(gone).collect();
+            let contents = Contents { id, folders, gone };
+            if sender.send(contents).is_ok() {
                 unsafe {
                     let window = Some(HWND(window as *mut _));
                     let _ = PostMessageW(window, BRANCH_READY, WPARAM(0), LPARAM(0));
@@ -268,12 +307,25 @@ impl Sidebar {
     }
     fn ready(&self) {
         let mut any = false;
-        while let Ok(Contents { id, path, folders }) = self.receiver.try_recv() {
-            let mut tree = self.tree.borrow_mut();
-            // The tree could have been read anew in the meantime.
-            if (tree.nodes.get(id)).is_some_and(|node| node.asked && node.path == path) {
-                tree.fill(id, folders);
-                any = true;
+        while let Ok(contents) = self.receiver.try_recv() {
+            let Contents { id, folders, .. } = contents;
+            let stale = {
+                let mut tree = self.tree.borrow_mut();
+                if !contents.gone.is_empty() || !tree.same(id, &folders) {
+                    for kid in tree.nodes[id].kids.clone() {
+                        if contents.gone.contains(&tree.nodes[kid].path) {
+                            tree.cut(kid);
+                        }
+                    }
+                    tree.fill(id, folders);
+                    any = true;
+                }
+                let node = &mut tree.nodes[id];
+                node.reading = false;
+                node.stale
+            };
+            if stale {
+                self.fetch(id);
             }
         }
         if !any {
@@ -297,15 +349,38 @@ impl Sidebar {
         self.tree.borrow_mut().fold(id, open);
         self.changed();
     }
+    // Compares the tree with the disk, keeping the open branches.
+    pub fn renew(&self) {
+        self.update_drives();
+        let all = self.tree.borrow().read();
+        for id in all {
+            self.fetch(id);
+        }
+    }
     pub fn refresh(&self, path: &str) {
-        let favorites = {
-            let tree = self.tree.borrow();
-            let kids = tree.nodes[FAV].kids.iter();
-            kids.map(|id| tree.nodes[*id].path.clone()).collect()
-        };
-        self.tree.borrow_mut().caret = None;
-        self.read_drives(favorites);
+        self.renew();
         self.mark(path);
+    }
+    // Several changes usually come in a row, so look once after them.
+    fn told(&self) {
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER, 100, None);
+        }
+    }
+    fn timer(&self) {
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER);
+        }
+        let changed = self.told.take();
+        let all = {
+            let tree = self.tree.borrow();
+            let mut all = tree.read();
+            all.retain(|id| changed.contains(&key(&tree.nodes[*id].path)));
+            all
+        };
+        for id in all {
+            self.fetch(id);
+        }
     }
     // Shows and chooses the open folder.
     pub fn mark(&self, path: &str) {
@@ -688,6 +763,8 @@ extern "system" fn tree_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
         WM_ERASEBKGND => return LRESULT(1),
         WM_SIZE => bar.resized(),
         BRANCH_READY => bar.ready(),
+        TOLD => bar.told(),
+        WM_TIMER if wp.0 == TIMER => bar.timer(),
         WM_SETFOCUS | WM_KILLFOCUS => unsafe {
             let _ = InvalidateRect(Some(hwnd), None, false);
         },

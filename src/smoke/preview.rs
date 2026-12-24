@@ -309,6 +309,7 @@ fn speed() -> Result<()> {
         let mut times = Vec::new();
         for _ in 0..3 {
             a.list().pick(&[name]);
+            awake::poke(hwnd);
             let start = Instant::now();
             a.show_preview();
             let call = start.elapsed();

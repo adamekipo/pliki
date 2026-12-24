@@ -8,6 +8,7 @@ use crate::{
     panes::Sorts,
     shell, sizes,
     theme::{self, Fonts},
+    watch::{self, Watch},
     work::{Found, Key, Need, Picture, Pool},
 };
 mod board;
@@ -25,6 +26,7 @@ use std::{
     path::Path,
     rc::Rc,
     sync::{Mutex, mpsc},
+    time::Instant,
 };
 use windows::{
     Win32::{
@@ -40,6 +42,7 @@ use windows::{
 const LOADED: u32 = WM_APP + 1;
 const FOUND: u32 = WM_APP + 2;
 const CHANGED: u32 = WM_APP + 4;
+const TOLD: u32 = WM_APP + 14;
 pub const RENAMED: u32 = WM_APP + 5;
 const TIMER: usize = 0x4c54;
 const SUBCLASS: usize = 0x4552;
@@ -82,7 +85,8 @@ impl View {
 
 enum Answer {
     Kinds,
-    Files(u64, String, How, io::Result<Vec<Entry>>),
+    // The last one is the nearest folder left when this one is gone.
+    Files(u64, String, How, io::Result<Vec<Entry>>, Option<String>),
     Watching(u64, u32),
 }
 
@@ -261,7 +265,13 @@ pub struct List {
     wanted: RefCell<Option<(String, bool)>>,
     cut: RefCell<(u32, HashSet<String>)>,
     watching: Cell<u32>,
+    // Built-in drives tell about changes sooner than the Shell does.
+    told: Watch,
     waiting: Cell<bool>,
+    // The navigation being refreshed and since when, then when the last
+    // refreshing ended and how many milliseconds it took.
+    reading: Cell<Option<(u64, Instant)>>,
+    rested: Cell<Option<(Instant, u32)>>,
     edit: RefCell<Option<editor::Edit>>,
     pub dragged: RefCell<Vec<String>>,
     // The page of recent places, its folded groups, scrolling and pressed item.
@@ -299,7 +309,7 @@ impl List {
                 }
                 let files = disk::read(&path);
                 if answers
-                    .send(Answer::Files(0, path, How::Ahead, files))
+                    .send(Answer::Files(0, path, How::Ahead, files, None))
                     .is_err()
                 {
                     break;
@@ -355,7 +365,10 @@ impl List {
             wanted: RefCell::default(),
             cut: RefCell::default(),
             watching: Cell::new(0),
+            told: Watch::new(hwnd, TOLD, false),
             waiting: Cell::new(false),
+            reading: Cell::default(),
+            rested: Cell::default(),
             edit: RefCell::default(),
             dragged: RefCell::default(),
             board: Cell::new(false),
@@ -459,6 +472,18 @@ impl List {
             i = self.next_item(i, LVNI_SELECTED);
         }
         all
+    }
+    // Paths of the chosen files, and which rows they are in.
+    fn chosen_rows(&self) -> (HashSet<String>, Vec<bool>) {
+        let files = self.files.borrow().clone();
+        let (mut paths, mut rows) = (HashSet::new(), vec![false; files.len()]);
+        let mut i = self.next_item(-1, LVNI_SELECTED);
+        while let Some(entry) = files.get(i as usize) {
+            paths.insert(self.full(entry));
+            rows[i as usize] = true;
+            i = self.next_item(i, LVNI_SELECTED);
+        }
+        (paths, rows)
     }
     fn state(&self, index: i32, mask: u32, state: u32) {
         let item = LVITEMW {
@@ -627,6 +652,7 @@ impl List {
             return;
         }
         let path = self.path();
+        self.reading.set(Some((self.travel.get(), Instant::now())));
         self.read(self.travel.get(), &path, How::Refresh);
     }
     // Only the fact of a change matters, but its description must be released.
@@ -639,10 +665,18 @@ impl List {
         }
         self.changed();
     }
+    // The first change shows at once. When more keep coming, most of the time
+    // stays free for everything else, however large the folder is.
     pub fn changed(&self) {
+        let pause = self.rested.get().map_or(0, |(end, cost)| {
+            (cost * 4).saturating_sub(end.elapsed().as_millis() as u32)
+        });
+        self.wait(pause.clamp(10, 500));
+    }
+    fn wait(&self, pause: u32) {
         if !self.waiting.replace(true) {
             unsafe {
-                SetTimer(Some(self.hwnd), TIMER, 60, None);
+                SetTimer(Some(self.hwnd), TIMER, pause, None);
             }
         }
     }
@@ -651,6 +685,11 @@ impl List {
             let _ = KillTimer(Some(self.hwnd), TIMER);
         }
         self.waiting.set(false);
+        // One reading at a time, also when the drive is slow to answer.
+        if (self.reading.get()).is_some_and(|(id, _)| id == self.travel.get()) {
+            self.wait(100);
+            return;
+        }
         self.refresh();
     }
     fn sort_of(&self, path: &str) -> (Sort, bool) {
@@ -685,9 +724,15 @@ impl List {
                 })
                 .cloned()
                 .collect();
+            let lost = matches!(&files, Err(e) if e.kind() == io::ErrorKind::NotFound);
+            let near = (lost && absolute(&path)).then(|| {
+                let mut above = Path::new(&path).ancestors().skip(1);
+                let near = above.find_map(|dir| dir.to_str().filter(|dir| !watch::gone(dir)));
+                near.unwrap_or(PC).to_string()
+            });
             let watched = files.is_ok() && how != How::Refresh && absolute(&path);
             if sender
-                .send(Answer::Files(id, path.clone(), how, files))
+                .send(Answer::Files(id, path.clone(), how, files, near))
                 .is_err()
             {
                 return;
@@ -697,13 +742,16 @@ impl List {
                 post(window, LOADED);
             }
             if watched {
-                let handle = watch(window, &path);
-                if handle == 0 {
-                    return;
-                }
+                // The Shell keeps the folder open, and then nobody can rename
+                // the folders above it.
+                let handle = if watch::covers(&path) {
+                    0
+                } else {
+                    watch(window, &path)
+                };
                 if sender.send(Answer::Watching(id, handle)).is_ok() {
                     post(window, LOADED);
-                } else {
+                } else if handle != 0 {
                     unsafe {
                         let _ = SHChangeNotifyDeregister(handle);
                     }
@@ -729,7 +777,7 @@ impl List {
                 }
                 None
             }
-            Answer::Files(_, path, How::Ahead, files) => {
+            Answer::Files(_, path, How::Ahead, files, _) => {
                 if let Ok(mut files) = files
                     && path != *self.path.borrow()
                 {
@@ -739,7 +787,11 @@ impl List {
                 }
                 None
             }
-            Answer::Files(id, path, how, files) => {
+            Answer::Files(id, path, how, files, near) => {
+                let began = self.reading.get().filter(|(own, _)| *own == id);
+                if how == How::Refresh && began.is_some() {
+                    self.reading.set(None);
+                }
                 let files = files.map(|files| self.weigh(&path, files));
                 let update = how == How::Refresh || self.shown.get() == id;
                 if id != self.travel.get() || update && path != *self.path.borrow() {
@@ -748,6 +800,10 @@ impl List {
                 match files {
                     Ok(files) if update => {
                         self.update(files.into());
+                        if let Some((_, start)) = began {
+                            let cost = start.elapsed().as_millis() as u32;
+                            self.rested.set(Some((Instant::now(), cost.min(1000))));
+                        }
                         None
                     }
                     Ok(files) => {
@@ -755,10 +811,10 @@ impl List {
                         Some(Event::Opened)
                     }
                     // The displayed folder is gone, so show the nearest one left.
-                    Err(e) if update => {
+                    Err(_) if update => {
                         self.cache.borrow_mut().retain(|(p, _)| *p != path);
-                        if e.kind() == io::ErrorKind::NotFound {
-                            self.up();
+                        if let Some(near) = near {
+                            self.open(&near);
                         }
                         None
                     }
@@ -810,6 +866,7 @@ impl List {
         }
         self.end_edit(false);
         drop_watch(self.watching.replace(0));
+        self.told.set([path].into_iter());
         self.pool.forget();
         self.asked.borrow_mut().clear();
         self.wanted.take();
@@ -857,11 +914,32 @@ impl List {
         let files = self.sift(files);
         if **self.files.borrow() != *files {
             self.end_frame();
-            let chosen: HashSet<_> = self.selected().into_iter().map(|(p, _)| p).collect();
+            let (chosen, before) = self.chosen_rows();
             let focused = self.at(self.next_item(-1, LVNI_FOCUSED));
             let focused = focused.map(|f| self.full(&f));
             self.remember(&self.path(), self.whole.borrow().clone());
-            self.state(-1, LVIS_SELECTED.0 | LVIS_FOCUSED.0, 0);
+            let is_chosen = |f: &Entry| !chosen.is_empty() && chosen.contains(&self.full(f));
+            let after: Vec<bool> = files.iter().map(is_chosen).collect();
+            // Each change of one row takes Windows about 30 microseconds, so
+            // start with what needs the fewest: these rows, none or all.
+            let differ = |i: &usize| {
+                before.get(*i) == Some(&true) && after.get(*i) != Some(&true)
+                    || before.get(*i) != Some(&true) && after.get(*i) == Some(&true)
+            };
+            let same = (0..before.len().max(after.len())).filter(differ).count();
+            let on = after.iter().filter(|on| **on).count();
+            let few = on.min(after.len() - on);
+            let mut now = before;
+            if same <= few {
+                for (i, _) in now.iter().enumerate().skip(after.len()).filter(|n| *n.1) {
+                    self.state(i as i32, LVIS_SELECTED.0, 0);
+                }
+                self.state(-1, LVIS_FOCUSED.0, 0);
+                now.resize(after.len(), false);
+            } else {
+                self.state(-1, LVIS_SELECTED.0 | LVIS_FOCUSED.0, 0);
+                now = vec![on > few; after.len()];
+            }
             *self.files.borrow_mut() = files.clone();
             self.set_columns();
             send(
@@ -871,14 +949,19 @@ impl List {
                 LVSICF_NOSCROLL as isize,
             );
             self.fit();
-            for (i, entry) in files.iter().enumerate() {
-                let path = self.full(entry);
-                if chosen.contains(&path) {
-                    self.state(i as i32, LVIS_SELECTED.0, LVIS_SELECTED.0);
+            if same > few && on > few {
+                self.state(-1, LVIS_SELECTED.0, LVIS_SELECTED.0);
+            }
+            for (i, (now, after)) in now.iter().zip(&after).enumerate() {
+                if now != after {
+                    let state = if *after { LVIS_SELECTED.0 } else { 0 };
+                    self.state(i as i32, LVIS_SELECTED.0, state);
                 }
-                if focused.as_ref() == Some(&path) {
-                    self.state(i as i32, LVIS_FOCUSED.0, LVIS_FOCUSED.0);
-                }
+            }
+            if let Some(path) = focused
+                && let Some(i) = files.iter().position(|f| self.full(f) == path)
+            {
+                self.state(i as i32, LVIS_FOCUSED.0, LVIS_FOCUSED.0);
             }
             self.show_now();
         }
@@ -1630,7 +1713,7 @@ impl List {
         if paths.is_empty() {
             return;
         }
-        let Ok(data) = shell::data(&paths) else {
+        let Ok(data) = shell::dragged(&paths) else {
             return;
         };
         crate::drop::mark(&data);
@@ -1722,6 +1805,11 @@ extern "system" fn list_proc(
             }
             CHANGED => {
                 list.notified(wp, lp);
+                return LRESULT(0);
+            }
+            TOLD => {
+                list.told.take();
+                list.changed();
                 return LRESULT(0);
             }
             WM_TIMER if wp.0 == TIMER => {

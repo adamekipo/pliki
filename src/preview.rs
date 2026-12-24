@@ -37,6 +37,8 @@ const LOADED: u32 = WM_APP + 12;
 pub const FOLLOW: u32 = WM_APP + 13;
 const CLASS: PCWSTR = w!("ExplorerRust.Preview");
 const TIMER: usize = 1;
+// Far from any screen.
+const AWAY: i32 = -32000;
 const HEAD: i32 = 52;
 const FOOT: i32 = 48;
 const EDGE: i32 = 16;
@@ -67,6 +69,8 @@ pub struct Preview {
     page: Cell<u32>,
     wheel: Cell<i32>,
     following: Cell<bool>,
+    // Placed and being filled, but not on screen yet.
+    veiled: Cell<bool>,
 }
 impl Drop for Preview {
     fn drop(&mut self) {
@@ -94,8 +98,10 @@ impl App {
             crate::display_error(self.hwnd, e);
             return;
         }
-        if !self.previewing() {
+        let opening = !self.previewing();
+        if opening {
             self.place_preview();
+            self.preview.veiled.set(true);
         }
         self.preview.page.set(0);
         self.stop_player();
@@ -111,8 +117,20 @@ impl App {
         let window = self.preview.window.get();
         unsafe {
             SetTimer(Some(window), TIMER, 100, None);
-            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
             let _ = InvalidateRect(Some(window), None, false);
+        }
+    }
+    // Windows may stop every window for a third of a second right after a new
+    // one appears, so the preview appears once its content is painted. A slow
+    // file does not hold it for longer than one tick of the timer.
+    fn unveil(&self) {
+        if self.preview.veiled.replace(false) {
+            let window = self.preview.window.get();
+            let all = RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW;
+            unsafe {
+                let _ = RedrawWindow(Some(window), None, None, all);
+            }
+            theme::cloak(window, false);
         }
     }
     fn create_preview(&self) -> Result<()> {
@@ -169,6 +187,8 @@ impl App {
                 w!("Consolas"),
             );
             SendMessageW(text, WM_SETFONT, Some(WPARAM(font.0 as usize)), None);
+            theme::cloak(window, true);
+            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
             self.preview.window.set(window);
             self.preview.screen.set(screen);
             self.preview.text.set(text);
@@ -341,6 +361,7 @@ impl App {
             self.keep(key, content);
         }
         self.repaint_preview();
+        self.unveil();
         self.read_beside();
     }
     fn show_rich(&self, page: &str) {
@@ -429,11 +450,15 @@ impl App {
         self.hide_rich();
         self.preview.shown.take();
         self.preview.content.take();
+        self.preview.veiled.set(false);
         self.preview.ready.take();
         unsafe {
             let window = self.preview.window.get();
             let _ = KillTimer(Some(window), TIMER);
-            let _ = ShowWindow(window, SW_HIDE);
+            theme::cloak(window, true);
+            // Out of the way of the mouse as well.
+            let flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE;
+            let _ = SetWindowPos(window, None, AWAY, AWAY, 0, 0, flags);
             let _ = ShowWindow(self.preview.text.get(), SW_HIDE);
         }
     }
@@ -753,6 +778,7 @@ impl App {
         let shown = self.preview.shown.borrow().as_ref().map(|s| s.0.clone());
         let content = self.preview.content.borrow();
         shown.is_some()
+            && !self.preview.veiled.get()
             && shown.as_ref() == content.as_ref().map(|c| &c.0.0)
             && content
                 .as_ref()
@@ -822,7 +848,10 @@ extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 }
             }
             WM_PAINT => app.paint_preview(),
-            WM_TIMER => app.tick_preview(),
+            WM_TIMER => {
+                app.unveil();
+                app.tick_preview();
+            }
             WM_LBUTTONDOWN => app.click_preview(hwnd, lp),
             WM_MOUSEWHEEL => app.wheel_preview((wp.0 >> 16) as i16 as i32),
             WM_CLOSE => app.hide_preview(),

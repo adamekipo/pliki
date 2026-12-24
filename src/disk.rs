@@ -56,6 +56,12 @@ impl Entry {
             _ => String::new(),
         }
     }
+    // The extension letter by letter, which needs no memory while sorting.
+    fn kind(&self) -> impl Iterator<Item = char> {
+        let at = self.name.rfind('.').filter(|_| !self.folder);
+        let end = at.map_or("", |at| &self.name[at + 1..]);
+        end.chars().flat_map(char::to_lowercase)
+    }
     pub fn has_length(&self) -> bool {
         const MEDIA: [&str; 22] = [
             "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma", "aiff", "mid", "mp4", "mkv",
@@ -140,7 +146,7 @@ pub fn sort(entries: &mut [Entry], by: Sort, down: bool) {
             Sort::Name => Ordering::Equal,
             Sort::Time => a.time.cmp(&b.time),
             Sort::Size => a.size.cmp(&b.size),
-            Sort::Kind => a.extension().cmp(&b.extension()),
+            Sort::Kind => a.kind().cmp(b.kind()),
         };
         let names = || a.key.cmp(&b.key).then_with(|| a.name.cmp(&b.name));
         let order = order.then_with(names);
@@ -207,7 +213,13 @@ fn folder(path: &str) -> io::Result<Vec<Entry>> {
                     key: Vec::new(),
                 });
             }
-            if FindNextFileW(find, &mut data).is_err() {
+            if let Err(e) = FindNextFileW(find, &mut data) {
+                // A drive that went away in the middle must not look like a
+                // folder with fewer files.
+                if e.code() != ERROR_NO_MORE_FILES.to_hresult() {
+                    let _ = FindClose(find);
+                    return Err(io::Error::from_raw_os_error(e.code().0 & 0xffff));
+                }
                 break;
             }
         }
@@ -305,8 +317,25 @@ pub fn read(path: &str) -> io::Result<Vec<Entry>> {
     }
 }
 
+// Windows quietly drops dots and spaces from the end of a name, although other
+// systems can leave such folders on a disk. They open only by the exact path.
+fn odd(text: &str) -> Option<String> {
+    let path = text.trim_end_matches('\\');
+    let [drive, b':', b'\\', ..] = path.as_bytes() else {
+        return None;
+    };
+    let mut names = path[3..].split('\\');
+    let strange = path[3..].split('\\').any(|name| name.ends_with(['.', ' ']));
+    let plain = |name: &str| !matches!(name, "" | "." | "..") && !name.contains('/');
+    let exact = drive.is_ascii_alphabetic() && strange && names.all(plain);
+    (exact && std::fs::symlink_metadata(wide_path(path)).is_ok()).then(|| path.into())
+}
+
 // Turns what the user typed into the exact path used on disk.
 pub fn resolve(text: &str) -> Option<String> {
+    if let Some(path) = odd(text) {
+        return Some(path);
+    }
     let text = text.trim().trim_matches('"').trim();
     if [PC, RECENT].contains(&text) {
         return Some(text.into());

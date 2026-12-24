@@ -629,7 +629,114 @@ pub fn outside(paths: Vec<String>, dir: &str) -> Vec<String> {
     paths
 }
 
+// Files as Windows passes them between programs: a header, then every path
+// with a zero at the end, and one more zero.
+pub fn list_of(paths: &[String]) -> Vec<u16> {
+    // The size of the header, and that the paths are in UTF-16.
+    let mut all = vec![20, 0, 0, 0, 0, 0, 0, 0, 1, 0];
+    for path in paths {
+        all.extend(path.encode_utf16().chain([0]));
+    }
+    all.push(0);
+    all
+}
+pub fn memory<T: Copy>(data: &[T]) -> Result<HGLOBAL> {
+    unsafe {
+        let memory = GlobalAlloc(GMEM_MOVEABLE, size_of_val(data))?;
+        let place = GlobalLock(memory).cast::<T>();
+        if place.is_null() {
+            let _ = GlobalFree(Some(memory));
+            return Err(Error::from_thread());
+        }
+        place.copy_from_nonoverlapping(data.as_ptr(), data.len());
+        let _ = GlobalUnlock(memory);
+        Ok(memory)
+    }
+}
+
+// Written by us, because the Shell first examines every file, which for
+// thousands of them takes seconds.
+pub fn to_clipboard(hwnd: HWND, paths: &[String], cut: bool) -> Result<()> {
+    let first: Vec<u16> = paths[0].encode_utf16().chain([0]).collect();
+    let effect = if cut {
+        DROPEFFECT_MOVE
+    } else {
+        DROPEFFECT_COPY | DROPEFFECT_LINK
+    };
+    unsafe {
+        let mut formats = vec![
+            (CF_HDROP.0 as u32, memory(&list_of(paths))?),
+            (
+                RegisterClipboardFormatW(w!("Preferred DropEffect")),
+                memory(&[effect.0])?,
+            ),
+            // Some programs look only for the name of one file.
+            (RegisterClipboardFormatW(w!("FileNameW")), memory(&first)?),
+        ];
+        if paths.len() <= shell::FEW
+            && let Ok(ids) = shell::id_list(paths)
+        {
+            formats.push((RegisterClipboardFormatW(CFSTR_SHELLIDLIST), memory(&ids)?));
+        }
+        // Another program may be looking at the clipboard right now.
+        let mut open = OpenClipboard(Some(hwnd));
+        for _ in 0..10 {
+            if open.is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            open = OpenClipboard(Some(hwnd));
+        }
+        let mut result = open.and_then(|()| EmptyClipboard());
+        for (format, memory) in formats {
+            if result.is_ok() {
+                // The clipboard owns the memory from now on.
+                result = SetClipboardData(format, Some(HANDLE(memory.0))).map(drop);
+                if result.is_ok() {
+                    continue;
+                }
+            }
+            let _ = GlobalFree(Some(memory));
+        }
+        let _ = CloseClipboard();
+        result
+    }
+}
+
+// Reads the paths in one go. Windows looks for each of them from the start,
+// which for 5000 files takes over a second.
+fn paths_in(files: HDROP) -> Option<Vec<String>> {
+    unsafe {
+        let memory = HGLOBAL(files.0);
+        let size = GlobalSize(memory);
+        let place = GlobalLock(memory).cast::<u8>().cast_const();
+        if place.is_null() {
+            return None;
+        }
+        let read = || {
+            let header = (size >= size_of::<DROPFILES>())
+                .then(|| place.cast::<DROPFILES>().read_unaligned())?;
+            let start = header.pFiles as usize;
+            // Old programs may use another encoding, or put it at an odd place.
+            if !header.fWide.as_bool() || !start.is_multiple_of(2) || start > size {
+                return None;
+            }
+            let units = place.add(start).cast::<u16>();
+            let units = std::slice::from_raw_parts(units, (size - start) / 2);
+            let paths = units.split(|unit| *unit == 0);
+            let paths = paths.take_while(|path| !path.is_empty());
+            Some(paths.map(String::from_utf16_lossy).collect())
+        };
+        let paths = read();
+        let _ = GlobalUnlock(memory);
+        paths
+    }
+}
+
 pub fn dropped(files: HDROP) -> Vec<String> {
+    if let Some(paths) = paths_in(files) {
+        return paths;
+    }
     unsafe {
         let count = DragQueryFileW(files, u32::MAX, None);
         (0..count)

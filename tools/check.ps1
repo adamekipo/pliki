@@ -9,6 +9,9 @@ try {
 
     & $cargo.Source fmt --all --check
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    # Bez testow, bo ich dodatkowe funkcje Windows ukrywaja braki w programie.
+    & $cargo.Source check --workspace
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & $cargo.Source clippy --workspace --all-targets
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & $cargo.Source test --workspace

@@ -81,5 +81,9 @@ Testy są w `src/smoke.rs`. Skrypt tworzy dane, uruchamia podane testy równoleg
 - `moving` sprawdza przenoszenie na tym samym i innym dysku, cofanie, trwałe usuwanie, łącza i zablokowane pliki. Na czas testu tworzy folder `pliki-test-*` w `%LOCALAPPDATA%`.
 - `recents` sprawdza stronę Ostatnie: grupy, mysz, klawisze, przewijanie, zwijanie, ramkę i powrót do zwykłej listy.
 - `sticky` sprawdza przyklejone foldery nadrzędne w drzewie i start w ostatnio zamkniętym folderze.
+- `changes::many` sprawdza schowek i początek przeciągania 5000 plików oraz to, że Windows wkleja nasze pliki i skróty do nich. Działa w osobnej stacji okien.
+- `changes::fresh` sprawdza zmiany z innego programu: czas pokazania, zachowanie zaznaczenia, zmianę nazwy folderu wyżej i ciągłe zmiany.
+- `changes::tree` sprawdza, czy drzewo widzi cudze zmiany i nie zwija gałęzi, a `changes::odd_names` foldery z kropką lub spacją na końcu nazwy.
+- `changes::showing` mierzy 60 otwarć podglądu.
 - `installing` sprawdza instalację, aktualizację, skojarzenia i odinstalowanie w katalogu testowym i na podstawionym kluczu rejestru. Nie zmienia ustawień użytkownika.
 - `visible`, `speed` i `thumbnails` to pomiary. Uruchamiaj je pojedynczo, bo równoległe zakłócają wyniki. `visible` podaje, po ilu milisekundach zmieniał się obraz okna.

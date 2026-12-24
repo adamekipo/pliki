@@ -5,6 +5,30 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-24 22:47 +0100 — Claude (Opus 5.6)
+<!-- session-id: aa21181a-02c0-40e8-bcf4-d99d91d038a6 -->
+- Cel: Usunąć zacięcia 260-480 ms przy otwieraniu folderów i podglądu
+- Rezultat: Przyczyna znaleziona (pierwsze rysowanie po przerwie czeka ok. 310 ms) i usunięta na czas używania okna; prostuje poprzedni wpis, który uznał ją za nieusuwalną; bez commita, wydania i instalacji
+- Zmiany: src/awake.rs (nowy), main.rs, preview.rs, smoke/changes.rs, smoke/preview.rs, Cargo.toml, PROJECT_STATE.md, TECH_STACK.md
+- Weryfikacja: check.ps1 kod 0, wszystkie testy okna kod 0; otwieranie folderów najdłużej 14 ms (było 440-500), podgląd 17-45 ms (było ok. 320); wycieki brak, 8-11 MB; brak mierzalnego kosztu procesora, poboru prądu nie zmierzono
+- Otwarte / następny krok: Pierwsza czynność po ponad 30 s bezruchu może trafić na budzenie karty; przerwany odczyt bez testu; decyzja o wydaniu i instalacji
+
+## 2026-12-24 22:11 +0100 — Claude (Opus 5.6)
+<!-- session-id: aa21181a-02c0-40e8-bcf4-d99d91d038a5 -->
+- Cel: Naprawić wszystkie problemy z przeglądu 0.12.0
+- Rezultat: Siedem problemów i przerwany odczyt poprawione w kodzie, do tego blokowanie zmiany nazwy folderu nad otwartym; bez commita, wydania i instalacji
+- Zmiany: src/watch.rs, src/smoke/changes.rs (nowe), jobs.rs, shell.rs, list.rs, sidebar.rs, sidebar/tree.rs, preview.rs, disk.rs, theme.rs, menu.rs, drop.rs, main.rs, Cargo.toml, docs/prototyp.md, TECH_STACK.md, PROJECT_STATE.md
+- Weryfikacja: check.ps1 kod 0 (23 testy), wszystkie testy okna kod 0 na końcowym kodzie; 0.12.0 i nowa wersja na przemian: otwieranie folderów bez różnicy; wycieki brak, 8-12 MB; nasłuch przy 20000 cudzych plików 1,2 s procesora na 7,9 s; preview::films 9 z 10 prób
+- Otwarte / następny krok: Zatrzymania 260-480 ms całego systemu okien, źródło nieustalone; przerwany odczyt bez testu; decyzja użytkownika o wydaniu i instalacji
+
+## 2026-12-24 20:58 +0100 — Claude (Opus 5.6)
+<!-- session-id: 91d3e019-a790-4169-95a9-860b040423a2 -->
+- Cel: Poszukać błędów i miejsc do przyspieszenia w 0.12.0
+- Rezultat: Siedem problemów potwierdzonych pomiarem lub testem, lista w PROJECT_STATE.md; kod bez zmian
+- Zmiany: PROJECT_STATE.md
+- Weryfikacja: Testy audytu w kopii projektu poza repozytorium; installing przeszedł; preview::films 2 razy na 16 przekroczył 100 ms przez ShowWindow; check.ps1 nieuruchamiany, bo kod się nie zmienił
+- Otwarte / następny krok: Decyzja użytkownika o poprawkach
+
 ## 2026-12-24 19:03 +0100 — Claude Opus 5.6
 <!-- session-id: 64db6306-5e8b-499d-8bce-8604b38feece -->
 - Cel: Wydanie 0.12.0 na prośbę użytkownika

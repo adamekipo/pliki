@@ -1,14 +1,16 @@
 # Stack technologiczny
 
-Ostatnia aktualizacja: 2026-12-23
+Ostatnia aktualizacja: 2026-12-24
 
 ## Potwierdzony stack produktu
 
-- Rust 2024, Windows 10 x64 MSVC. Pakiet Cargo `explorer-rust` 0.10.2, profil release z thin LTO, kompilacja pod procesory z AVX2 (`target-cpu=x86-64-v3` w `.cargo/config.toml`). Zobacz `Cargo.toml`, `Cargo.lock`.
+- Rust 2024, Windows 10 x64 MSVC. Pakiet Cargo `explorer-rust` 0.13.0, profil release z thin LTO, kompilacja pod procesory z AVX2 (`target-cpu=x86-64-v3` w `.cargo/config.toml`). Zobacz `Cargo.toml`, `Cargo.lock`.
 - `src/menu.rs` obsługuje WM_CONTEXTMENU przez SetWindowSubclass, buduje menu Win32 i wywołuje operacje powłoki na żądanie. Opcjonalne programy 7-Zip `7zFM.exe` i `7zG.exe` wykryto w `C:\Program Files\7-Zip`. `src/sidebar.rs` i `src/sidebar/tree.rs` to własne okno drzewa (klasa `PlikiDrzewo`), bez TreeView: gałęzie czytają wątki, rysowane są tylko widoczne wiersze.
 - Własne ulubione i historia w JSON przez serde_json, skróty Windows przez IShellLinkW. Obsługuje je `src/places.rs`.
 - Panele: `src/panes.rs` trzyma do czterech list obok siebie, każda z własnymi wątkami i komunikatami. `App::list()` oddaje aktywną, `App::lists()` wszystkie. Układ zapisuje `panes.json`.
 - Lista plików: `src/list.rs` to wirtualny Win32 ListView, z którego zostały zaznaczenie, klawiatura, przewijanie i przeciąganie. Wiersze, kafelki, nagłówek, ramkę zaznaczania i pole nazwy rysuje i obsługuje aplikacja (`src/list/paint.rs`, `header.rs`, `frame.rs`, `editor.rs`), z pamięcią 64 ostatnich folderów. `src/disk.rs` czyta foldery przez FindFirstFileExW i sortuje. `src/work.rs` ma tyle wątków co procesor na miniatury (JPG i PNG czyta samodzielnie przez WIC), obrazki z plików programów i długości nagrań. `src/icons.rs` rysuje ikony typów i zna ich nazwy, bez ikon Windows. `src/drop.rs` przyjmuje pliki upuszczane na listę, karty i drzewo i oddaje je do `src/jobs.rs`. `src/jobs.rs` wykonuje operacje na plikach przez IFileOperation w osobnym wątku i zapisuje kroki do cofnięcia (IFileOperationProgressSink). `src/copy.rs` kopiuje (CopyFileExW, 4 wątki), przenosi (MoveFileExW) i trwale usuwa pliki na dyskach lokalnych, resztę oddaje IFileOperation. `src/setup.rs` instaluje, aktualizuje i odinstalowuje program (rejestr HKCU, TaskDialog). Zmiany z innych programów zgłasza SHChangeNotifyRegister.
+- Zmiany z innych programów: `src/watch.rs`, jeden wątek z ReadDirectoryChangesW na dysk wbudowany (funkcje `Win32_System_IO` i `Win32_System_Ioctl` w `Cargo.toml`), pozostałe dyski przez SHChangeNotifyRegister.
+- Karta graficzna w gotowości: `src/awake.rs`, zegar okna rysujący jeden punkt co 15 ms w czasie używania (`Win32_System_Power`, `Win32_System_SystemInformation`).
 - Podgląd pod spacją: `src/preview.rs` i `src/preview/`. Obrazy czyta WIC od razu w rozmiarze okna (`image.rs`), PDF rysuje Windows.Data.Pdf, filmy i dźwięk odtwarza MFPlay ładowany dopiero przy użyciu (`play.rs`), Markdown zamienia na RTF biblioteka pulldown-cmark 0.13 (`markdown.rs`) i pokazuje kontrolka RichEdit.
 - Karty: `src/tabs.rs`, zapis w `tabs.json`. Filtr: `src/filter.rs`. Skok do folderu: `src/jump.rs` i `src/jump/index.rs`, spis w `folders.txt`. Rozmiary folderów: `src/sizes.rs`.
 - GUI Win32 i Windows Shell przez windows-rs 0.62.2. `src/main.rs` obsługuje okno, `src/shell.rs` wywołuje menu i operacje powłoki na żądanie, `src/sidebar.rs` pobiera dyski i korzysta z serde_json do odczytu lokalnej konfiguracji Dropboxa. `build.rs` osadza `app.manifest` przez linker MSVC.
@@ -25,7 +27,7 @@ Ostatnia aktualizacja: 2026-12-23
 - Git, gałąź `main`. Tag `v0.1.2` to stan przed zmianą wyglądu. Do pliku EXE wracasz przez przebudowę danej wersji.
 - `.\tools\release.ps1` buduje wydanie, skanuje je Defenderem (MpCmdRun) i zapisuje w ignorowanym katalogu `Wydania` dwa instalatory: dostrojony do tego komputera i `Pliki-instalator-x64.exe` dla dowolnego procesora 64-bitowego.
 - `.\tools\screenshot.ps1` zapisuje obraz okna. `python tools/make_icon.py` tworzy ikonę i wymaga Pillow (sprawdzono 11.2.1).
-- `.\tools\check.ps1` wykonuje fmt, clippy i test. Testy okna w trybie release uruchamia `.\tools\window_tests.ps1`, opis w `docs/prototyp.md`. Oba sprawdzono na Windows 10.
+- `.\tools\check.ps1` wykonuje fmt, check (sam program, bez funkcji Windows dodanych dla testów), clippy i test. Testy okna w trybie release uruchamia `.\tools\window_tests.ps1`, opis w `docs/prototyp.md`. Oba sprawdzono na Windows 10.
 
 - Pomocniczy skrypt `tools/record_session.py` (wykorzystuje wyłącznie standardową bibliotekę Python 3, bez zewnętrznych zależności pip). Służy do automatycznego dopisywania podsumowań sesji do `SESSION_HISTORY.md`.
 

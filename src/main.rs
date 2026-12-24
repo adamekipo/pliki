@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod awake;
 mod copy;
 mod disk;
 mod drop;
@@ -20,6 +21,7 @@ mod sizes;
 mod smoke;
 mod tabs;
 mod theme;
+mod watch;
 mod work;
 
 use disk::{PC, RECENT};
@@ -690,6 +692,7 @@ impl App {
                 self.mark_cut(&[]);
             }
         }
+        self.sidebar.renew();
         for list in self.lists() {
             let shown = done.show.as_ref().filter(|path| {
                 let parent = std::path::Path::new(path).parent();
@@ -1003,6 +1006,10 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 };
                 return LRESULT(0);
             }
+            WM_TIMER if wp.0 == awake::TIMER => {
+                awake::tick(hwnd);
+                return LRESULT(0);
+            }
             // The toolbar replaces the caption. Side and bottom borders stay with
             // the system, which keeps resizing, snapping and the window shadow.
             WM_NCCALCSIZE if wp.0 != 0 => {
@@ -1099,6 +1106,7 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     let (path, name) = *Box::from_raw(lp.0 as *mut (String, String));
                     match menu::rename(hwnd, &path, &name) {
                         Ok(()) => {
+                            app.sidebar.renew();
                             let lists = app.lists();
                             let shown = lists.iter().filter(|list| list.renamed(&path, &name));
                             let shown: Vec<_> = shown.collect();
@@ -1118,6 +1126,7 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 // A drive was connected or removed.
                 WM_DEVICECHANGE => {
+                    app.sidebar.update_drives();
                     for list in app.lists().iter().filter(|list| list.path() == PC) {
                         list.changed();
                     }
@@ -1263,10 +1272,16 @@ fn build() -> Result<HWND> {
             SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
         )?;
         app.layout();
+        awake::poke(hwnd);
         Ok(hwnd)
     }
 }
 fn dispatch(msg: &MSG) {
+    if awake::input(msg.message)
+        && let Some(a) = app()
+    {
+        awake::poke(a.hwnd);
+    }
     // Consume both halves before child controls can generate WM_APPCOMMAND.
     if matches!(
         msg.message,

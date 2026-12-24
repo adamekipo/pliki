@@ -41,6 +41,16 @@ pub fn at_once(hwnd: HWND) {
     }
 }
 
+// Hides a window that stays ready. Showing a hidden window the usual way makes
+// Windows wait now and then, even for half a second.
+pub fn cloak(hwnd: HWND, on: bool) {
+    let on = BOOL::from(on);
+    unsafe {
+        let place = (&raw const on).cast();
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, place, size_of::<BOOL>() as u32);
+    }
+}
+
 pub struct Fonts {
     pub ui: HFONT,
     pub strong: HFONT,

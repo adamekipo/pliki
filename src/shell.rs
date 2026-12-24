@@ -1,8 +1,14 @@
 // Thin helpers over Windows Shell. Used on demand, never to list a folder.
+use crate::jobs;
 use windows::{
     Win32::{
-        Foundation::HWND,
-        System::Com::*,
+        Foundation::{GlobalFree, HWND},
+        System::{
+            Com::*,
+            DataExchange::RegisterClipboardFormatW,
+            Memory::*,
+            Ole::{CF_HDROP, ReleaseStgMedium},
+        },
         UI::{
             Shell::{Common::ITEMIDLIST, *},
             WindowsAndMessaging::*,
@@ -41,10 +47,53 @@ impl Drop for Pidl {
     }
 }
 
+// A folder whose files are being named to the Shell.
+struct Near<'a> {
+    path: &'a str,
+    base: Pidl,
+    folder: IShellFolder,
+}
+impl<'a> Near<'a> {
+    fn new(path: &'a str) -> Result<Self> {
+        unsafe {
+            // Without the last mark "C:" would mean something else.
+            let item: IShellItem =
+                SHCreateItemFromParsingName(&HSTRING::from(format!(r"{path}\")), None)?;
+            let folder: IShellFolder = item.BindToHandler(None, &BHID_SFObject)?;
+            let base = Pidl(SHGetIDListFromObject(&folder)?);
+            Ok(Self { path, base, folder })
+        }
+    }
+    fn child(&self, name: &str) -> Result<Pidl> {
+        unsafe {
+            let mut id = std::ptr::null_mut();
+            let (text, none) = (HSTRING::from(name), std::ptr::null_mut());
+            (self.folder).ParseDisplayName(HWND::default(), None, &text, None, &mut id, none)?;
+            let id = Pidl(id);
+            Ok(Pidl(ILCombine(Some(self.base.0), Some(id.0))))
+        }
+    }
+}
+
 pub fn items(paths: &[String]) -> Result<IShellItemArray> {
     unsafe {
         let mut all = Vec::with_capacity(paths.len());
+        let mut near: Option<Near> = None;
         for path in paths {
+            // Following the whole path anew for every file takes much longer.
+            let quick = path.rsplit_once('\\').and_then(|(dir, name)| {
+                if name.is_empty() || paths.len() == 1 {
+                    return None;
+                }
+                if near.as_ref().is_none_or(|near| near.path != dir) {
+                    near = Near::new(dir).ok();
+                }
+                near.as_ref()?.child(name).ok().filter(|id| !id.0.is_null())
+            });
+            if let Some(id) = quick {
+                all.push(id);
+                continue;
+            }
             let mut id = std::ptr::null_mut();
             SHParseDisplayName(&HSTRING::from(path), None, &mut id, 0, None)?;
             all.push(Pidl(id));
@@ -59,6 +108,59 @@ fn handler<T: Interface>(paths: &[String], id: &GUID) -> Result<T> {
 }
 pub fn data(paths: &[String]) -> Result<IDataObject> {
     handler(paths, &BHID_DataObject)
+}
+// Up to this many files the Shell describes in a moment.
+pub const FEW: usize = 200;
+// How the Shell itself names files. Explorer needs it to paste shortcuts.
+pub fn id_list(paths: &[String]) -> Result<Vec<u8>> {
+    unsafe {
+        let format = FORMATETC {
+            cfFormat: RegisterClipboardFormatW(CFSTR_SHELLIDLIST) as u16,
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+            ..Default::default()
+        };
+        let mut medium = data(paths)?.GetData(&format)?;
+        let memory = medium.u.hGlobal;
+        let place = GlobalLock(memory).cast::<u8>();
+        let mut bytes = Vec::new();
+        if !place.is_null() {
+            bytes.extend_from_slice(std::slice::from_raw_parts(place, GlobalSize(memory)));
+            let _ = GlobalUnlock(memory);
+        }
+        ReleaseStgMedium(&mut medium);
+        Ok(bytes)
+    }
+}
+
+// Files to drag. The Shell describes a few of them in every way it knows, but
+// for thousands that would hold the window, so those come as plain paths.
+pub fn dragged(paths: &[String]) -> Result<IDataObject> {
+    if paths.len() <= FEW {
+        return data(paths);
+    }
+    unsafe {
+        let data: IDataObject = SHCreateDataObject(None, None, None)?;
+        let format = FORMATETC {
+            cfFormat: CF_HDROP.0,
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+            ..Default::default()
+        };
+        let memory = jobs::memory(&jobs::list_of(paths))?;
+        let medium = STGMEDIUM {
+            tymed: TYMED_HGLOBAL.0 as u32,
+            u: STGMEDIUM_0 { hGlobal: memory },
+            ..Default::default()
+        };
+        if let Err(e) = data.SetData(&format, &medium, true) {
+            let _ = GlobalFree(Some(memory));
+            return Err(e);
+        }
+        Ok(data)
+    }
 }
 pub fn menu(paths: &[String]) -> Result<IContextMenu> {
     handler(paths, &BHID_SFUIObject)

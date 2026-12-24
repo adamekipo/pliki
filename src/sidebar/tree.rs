@@ -21,6 +21,9 @@ pub(super) struct Node {
     // Has something inside, or has not been read yet.
     pub more: bool,
     pub asked: bool,
+    // Being read, and changed again in the meantime.
+    pub reading: bool,
+    pub stale: bool,
 }
 impl Node {
     pub fn label(&self) -> &str {
@@ -101,9 +104,35 @@ impl Tree {
             })
             .copied()
     }
-    pub fn drop_drives(&mut self) {
-        self.nodes.truncate(self.drives + 1);
-        self.nodes[self.drives].kids.clear();
+    // Folders that have been read, also those folded away since then.
+    pub fn read(&self) -> Vec<usize> {
+        let mut next = self.nodes[self.drives].kids.clone();
+        let mut all = Vec::new();
+        while let Some(id) = next.pop() {
+            let node = &self.nodes[id];
+            if node.asked {
+                all.push(id);
+            }
+            next.extend(&node.kids);
+        }
+        all
+    }
+    // The folder is gone. When it held the chosen one, its parent takes over.
+    pub fn cut(&mut self, id: usize) {
+        let Some(parent) = self.nodes[id].parent else {
+            return;
+        };
+        self.nodes[parent].kids.retain(|kid| *kid != id);
+        let inside = |caret| caret == id || self.chain(caret).contains(&id);
+        if self.caret.is_some_and(inside) {
+            self.caret = Some(parent);
+        }
+    }
+    // Whether the folder holds just what the tree already shows.
+    pub fn same(&self, id: usize, folders: &[String]) -> bool {
+        let node = &self.nodes[id];
+        let kids = node.kids.iter().map(|kid| &self.nodes[*kid].path);
+        node.more != folders.is_empty() && kids.eq(folders)
     }
     // Puts what was read from the disk in place of what was only assumed.
     pub fn fill(&mut self, id: usize, folders: Vec<String>) {
@@ -254,6 +283,32 @@ fn folders_read_later_keep_what_is_already_open() {
     tree.fill(kid, vec![r"E:\Folder 0001\A".into()]);
     tree.fold(kid, true);
     assert_eq!(tree.rows[tree.top], first);
+    // Reading again keeps the open branches and drops what is gone.
+    let again = vec![r"E:\Folder 0001".into(), r"E:\Nowy".into()];
+    assert!(!tree.same(drive, &again));
+    let old = tree.nodes[drive].kids.clone();
+    for id in old.into_iter().filter(|id| *id != kid && *id != open) {
+        tree.cut(id);
+    }
+    tree.fill(drive, again);
+    tree.unroll();
+    let paths: Vec<_> = tree.rows.iter().map(|id| tree.nodes[*id].label()).collect();
+    let expected = [
+        "Ulubione",
+        "Ostatnie",
+        "Dyski",
+        "Dysk E:",
+        "Folder 0001",
+        "A",
+        "Nowy",
+        "Projekt",
+    ];
+    assert_eq!(paths, expected);
+    tree.fold(open, true);
+    let deep = tree.branch(open, r"E:\Projekt\A");
+    tree.caret = Some(deep);
+    tree.cut(open);
+    assert_eq!(tree.caret, Some(drive));
     tree.fold(drive, false);
     assert_eq!((tree.caret, tree.top), (Some(drive), 0));
 }

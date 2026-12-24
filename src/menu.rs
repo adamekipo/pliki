@@ -26,9 +26,9 @@ const OPEN: usize = 1;
 const NEW_TAB: usize = 26;
 const OPEN_WITH: usize = 2;
 const RENAME: usize = 3;
-const COPY: usize = 4;
-const CUT: usize = 5;
-const PASTE: usize = 6;
+pub(crate) const COPY: usize = 4;
+pub(crate) const CUT: usize = 5;
+pub(crate) const PASTE: usize = 6;
 const RECYCLE: usize = 7;
 const ERASE: usize = 8;
 const PROPERTIES: usize = 9;
@@ -351,7 +351,7 @@ pub(crate) fn execute(app: &App, id: usize) -> Result<()> {
             list.refresh();
         }
         COPY => {
-            verb(s!("copy"))?;
+            jobs::to_clipboard(hwnd, &paths, false)?;
             app.mark_cut(&[]);
         }
         PROPERTIES if paths.len() > 1 => unsafe {
@@ -372,7 +372,7 @@ pub(crate) fn execute(app: &App, id: usize) -> Result<()> {
         },
         _ if !real => {}
         CUT => {
-            verb(s!("cut"))?;
+            jobs::to_clipboard(hwnd, &paths, true)?;
             app.mark_cut(&paths);
         }
         RENAME => list.rename(),

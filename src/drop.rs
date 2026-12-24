@@ -38,7 +38,7 @@ impl Transfer {
     }
 }
 
-fn files(data: &IDataObject) -> Vec<String> {
+pub fn files(data: &IDataObject) -> Vec<String> {
     let format = FORMATETC {
         cfFormat: CF_HDROP.0,
         dwAspect: DVASPECT_CONTENT.0,
