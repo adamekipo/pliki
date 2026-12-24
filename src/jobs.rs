@@ -619,6 +619,9 @@ fn inside(path: &str, dir: &str) -> bool {
     let parent = Path::new(path).parent().and_then(Path::to_str);
     parent.is_some_and(|parent| places::same(parent, dir))
 }
+pub fn all_inside(paths: &[String], dir: &str) -> bool {
+    paths.iter().all(|path| inside(path, dir))
+}
 // Files moved to the folder they are in stay where they are.
 pub fn outside(paths: Vec<String>, dir: &str) -> Vec<String> {
     let mut paths = paths;

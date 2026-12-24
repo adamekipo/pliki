@@ -37,6 +37,17 @@ fn window() -> Result<()> {
     assert_eq!((a.tab_paths().len(), a.current_tab()), (3, 2));
     println!("OK: nowe karty");
 
+    // A narrower strip has to be drawn anew, not only cut.
+    unsafe {
+        let _ = UpdateWindow(a.strip());
+        let (w, h) = (a.px(900), a.px(600));
+        SetWindowPos(hwnd, None, 0, 0, w, h, SWP_NOMOVE | SWP_NOREDRAW)?;
+        let mut stale = RECT::default();
+        assert!(GetUpdateRect(a.strip(), Some(&mut stale), false).as_bool());
+        assert_eq!(stale, client(a.strip()));
+    }
+    println!("OK: karty po zmianie szerokości okna");
+
     let start = Instant::now();
     a.show_tab(0);
     at(&large);

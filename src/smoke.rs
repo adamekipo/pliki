@@ -37,6 +37,7 @@ fn wait(time: u64) {
     pump_until("pause", || start.elapsed() > Duration::from_millis(time));
 }
 
+mod dragging;
 mod preview;
 
 fn finish(hwnd: HWND) {

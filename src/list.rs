@@ -1552,6 +1552,7 @@ impl List {
         let Ok(data) = shell::data(&paths) else {
             return;
         };
+        crate::drop::mark(&data);
         *self.dragged.borrow_mut() = paths;
         unsafe {
             let effects = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;

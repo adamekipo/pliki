@@ -28,6 +28,8 @@ W zwykłym folderze kliknij prawym przyciskiem na liście plików. Menu dla zazn
 
 Ctrl+Shift+C kopiuje ścieżki wszystkich zaznaczonych plików, każdą w osobnej linii. Bez zaznaczenia kopiuje ścieżkę folderu.
 
+Przeciągane pliki przyjmują foldery na liście, karty i drzewo. Na tym samym dysku pliki są przenoszone, na inny dysk kopiowane, Ctrl wymusza kopiowanie, a Shift przenoszenie. Przytrzymanie plików nad kartą przez 0,6 s otwiera jej folder. Przycisk „Nowy folder” obok pola adresu działa jak Ctrl+Shift+N, a w wąskim oknie zostaje z niego ikona. Sprawdza to test `dragging`.
+
 Skróty na liście: Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, Ctrl+Shift+N (nowy folder), F2 (zmiana nazwy), Delete, Shift+Delete, Alt+Enter (właściwości). Ctrl+Z cofa kolejno kopiowanie, przenoszenie, usuwanie do Kosza, zmianę nazwy, tworzenie folderu i przeciąganie. To samo jest w menu tła jako „Cofnij…”. Cofnięte kopie trafiają do Kosza.
 
 Spacja pokazuje zaznaczony plik w dużym oknie bez uruchamiania programu: obraz, film, dźwięk, PDF, Markdown albo tekst. Strzałki przechodzą do następnego takiego pliku, Page Down do następnej strony PDF, a spacja lub Escape zamyka podgląd. Inne rodzaje plików nie mają podglądu. Kliknięcie filmu zatrzymuje go i wznawia. Program odtwarza tylko formaty obsługiwane przez Windows. PDF rysuje silnik wbudowany w Windows, bez Acrobata. Sąsiednie pliki i następna strona wczytują się z wyprzedzeniem.

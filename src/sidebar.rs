@@ -67,6 +67,7 @@ pub struct Sidebar {
     // Stay with the open folder, until the user scrolls away from it.
     follow: Cell<bool>,
     turned: Cell<i32>,
+    slid: Cell<Option<Instant>>,
     typed: RefCell<(String, Option<Instant>)>,
 }
 
@@ -156,6 +157,7 @@ impl Sidebar {
             hover: Cell::new(None),
             follow: Cell::new(true),
             turned: Cell::new(0),
+            slid: Cell::new(None),
             typed: RefCell::default(),
         };
         bar.read_drives(places::favorites());
@@ -363,6 +365,26 @@ impl Sidebar {
             pinned: pinned.is_some(),
             arrow,
         })
+    }
+    // The folder under dragged files. Without a point the mark goes away.
+    pub fn drag_over(&self, point: Option<POINT>) -> Option<String> {
+        let Some(point) = point else {
+            self.point(None);
+            return None;
+        };
+        // Near an edge the tree moves, a row at a time.
+        let (row, bottom) = (self.height(), client(self.hwnd).bottom);
+        let step = (point.y > bottom - row) as i64 - (point.y < row) as i64;
+        let ready = |time: Instant| time.elapsed().as_millis() > 80;
+        if step != 0 && self.slid.get().is_none_or(ready) {
+            self.slid.set(Some(Instant::now()));
+            let top = self.tree.borrow().top as i64;
+            self.scroll(top + step);
+        }
+        let folder = self.folder_at(point);
+        let place = folder.is_some().then_some((point.y / row) as usize);
+        self.point(place);
+        folder
     }
     pub fn folder_at(&self, point: POINT) -> Option<String> {
         let spot = self.spot(point)?;

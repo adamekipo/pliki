@@ -32,7 +32,7 @@ const PASTE: usize = 6;
 const RECYCLE: usize = 7;
 const ERASE: usize = 8;
 const PROPERTIES: usize = 9;
-const CREATE: usize = 10;
+pub const CREATE: usize = 10;
 const ZIP_OPEN: usize = 11;
 const ZIP_ADD: usize = 12;
 pub(crate) const COPY_PATH: usize = 13;
@@ -429,7 +429,7 @@ pub(crate) fn copy_text(hwnd: HWND, text: &str) -> Result<()> {
     }
 }
 
-fn run(app: &App, id: usize) {
+pub(crate) fn run(app: &App, id: usize) {
     if let Err(e) = execute(app, id) {
         report(app.hwnd, e);
     }

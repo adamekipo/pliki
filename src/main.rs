@@ -50,6 +50,7 @@ const LESS: usize = 107;
 const MORE: usize = 108;
 const PIN: usize = 109;
 const CLAUDE: usize = 116;
+const CREATE: usize = 117;
 // 110 to 113 are the address, the tree, the list and the pinned folders.
 const CONSOLE: usize = 114;
 const MINIMIZE: usize = 120;
@@ -66,6 +67,7 @@ const BUTTONS: &[(usize, &str, &str)] = &[
     (UP, "\u{e74a}", "Folder wyżej (Alt+↑)"),
     (CONSOLE, "\u{e756}", "Otwórz tu PowerShell"),
     (CLAUDE, "\u{e99a}", "Otwórz tu Claude Code"),
+    (CREATE, "\u{e8f4}", "Nowy folder (Ctrl+Shift+N)"),
     (COPY, "\u{e8c8}", "Kopiuj ścieżkę"),
     (PIN, "\u{e734}", "Dodaj do ulubionych"),
     (DETAILS, "\u{e8fd}", "Szczegóły"),
@@ -79,7 +81,8 @@ const BUTTONS: &[(usize, &str, &str)] = &[
 ];
 // Those inside the address field, in their order on screen.
 fn address_buttons() -> impl Iterator<Item = usize> {
-    let elsewhere = |id: &usize| matches!(*id, BACK..=UP | DETAILS..=MORE | jump::BUTTON..=CLOSE);
+    let elsewhere =
+        |id: &usize| matches!(*id, BACK..=UP | DETAILS..=MORE | CREATE | jump::BUTTON..=CLOSE);
     let all = BUTTONS.iter().map(|(id, ..)| *id);
     all.filter(move |id| !elsewhere(id))
 }
@@ -127,6 +130,7 @@ struct Areas {
     side: RECT,
     title: RECT,
     address: RECT,
+    create: RECT,
     view: RECT,
     size: RECT,
 }
@@ -345,6 +349,11 @@ impl App {
             88,
         );
         let view = rect(size.left - self.px(8 + 82), 54, size.left - self.px(8), 88);
+        // A narrow window keeps only the picture of this button.
+        let wide = all.right >= self.px(960);
+        let width = self.px(if wide { 128 } else { 42 });
+        let gap = self.px(8);
+        let create = rect(view.left - gap - width, 54, view.left - gap, 88);
         Areas {
             card: Self::card(self.hwnd, self.dpi),
             side: RECT { right: side, ..all },
@@ -354,7 +363,8 @@ impl App {
                 all.right - self.px(3 * 46 + 16),
                 TITLE_HEIGHT,
             ),
-            address: rect(side, 54, view.left - self.px(12), 88),
+            address: rect(side, 54, create.left - gap, 88),
+            create,
             view,
             size,
         }
@@ -388,6 +398,11 @@ impl App {
         for (group, ids, width) in [
             (a.view, &[DETAILS, TILES][..], 38),
             (a.size, &[LESS, MORE], 34),
+            (
+                a.create,
+                &[CREATE],
+                (a.create.right - a.create.left) * 96 / self.dpi - 6,
+            ),
             (
                 RECT {
                     left: a.address.right - tools - px(6),
@@ -487,6 +502,7 @@ impl App {
             } else {
                 theme::shape(dc, &a.address, radius, theme::PAPER, theme::FROST);
             }
+            theme::shape(dc, &a.create, radius, theme::PAPER, theme::FROST);
             theme::shape(dc, &a.view, radius, theme::PAPER, theme::FROST);
             self.paint_filter(dc);
             theme::shape(dc, &a.size, radius, theme::PAPER, theme::FROST);
@@ -571,7 +587,16 @@ impl App {
             } else {
                 self.fonts.icon
             };
-            theme::label(dc, icon, &area, font, fg, DT_CENTER);
+            let mut place = area;
+            if id == CREATE && area.right > self.px(60) {
+                place.right = self.px(32);
+                let text = RECT {
+                    left: place.right,
+                    ..area
+                };
+                theme::label(dc, "Nowy folder", &text, self.fonts.ui, fg, DT_LEFT);
+            }
+            theme::label(dc, icon, &place, font, fg, DT_CENTER);
             let _ = BitBlt(
                 item.hDC,
                 0,
@@ -598,7 +623,7 @@ impl App {
                     let _ = EnableWindow(button, path != RECENT);
                 }
             }
-            for id in address_buttons() {
+            for id in address_buttons().chain([CREATE]) {
                 if let Ok(button) = GetDlgItem(Some(self.hwnd), id as i32) {
                     let enabled = std::path::Path::new(&path).is_absolute();
                     let _ = EnableWindow(button, enabled);
@@ -730,6 +755,10 @@ impl App {
             CONSOLE => self.console(""),
             CLAUDE => self.console("-NoExit -Command claude"),
             UP => self.list.up(),
+            CREATE => {
+                self.focus_list();
+                menu::run(self, menu::CREATE);
+            }
             jump::BUTTON => self.show_jump(),
             COPY => {
                 self.address();
@@ -1133,7 +1162,13 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 TREE_OPEN => app.open_selected(),
                 // Takes Windows tens of milliseconds, so it waits for the picture.
                 STARTED => {
-                    let _ = drop::Target::register(app.list.hwnd);
+                    for (hwnd, zone) in [
+                        (app.list.hwnd, drop::Zone::List),
+                        (app.strip(), drop::Zone::Tabs),
+                        (app.sidebar.hwnd, drop::Zone::Tree),
+                    ] {
+                        let _ = drop::Target::register(hwnd, zone);
+                    }
                 }
                 WM_ACTIVATEAPP if wp.0 != 0 && app.list.path() == RECENT => app.list.refresh(),
                 _ => return DefWindowProcW(hwnd, msg, wp, lp),

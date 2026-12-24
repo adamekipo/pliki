@@ -1,23 +1,26 @@
-// Accepts files dragged onto the list. The Shell object of the pointed folder
+// Accepts files dragged onto the list, the tabs and the tree. The Shell object of the pointed folder
 // decides between copying and moving. Plain files are then handled by us, so
 // that they can be undone, and everything else by the Shell.
 use crate::{
-    app,
+    App, app,
     jobs::{self, Job},
     shell,
 };
 use std::{
     cell::{Cell, RefCell},
     path::Path,
+    time::{Duration, Instant},
 };
 use windows::{
     Win32::{
         Foundation::*,
         Graphics::Gdi::ScreenToClient,
-        System::{Com::*, Ole::*, SystemServices::*},
-        UI::{Controls::LVM_SCROLL, Shell::*, WindowsAndMessaging::SendMessageW},
+        System::{
+            Com::*, DataExchange::RegisterClipboardFormatW, Memory::*, Ole::*, SystemServices::*,
+        },
+        UI::{Controls::LVM_SCROLL, Shell::*, WindowsAndMessaging::*},
     },
-    core::{Interface, Ref, Result, implement},
+    core::{Interface, Ref, Result, implement, w},
 };
 
 // A program that waits to be told when its files were taken.
@@ -78,7 +81,7 @@ pub fn take(data: &IDataObject, dir: &str, effect: DROPEFFECT) -> bool {
     } else {
         Job::Copy { paths, dir }
     };
-    if !app.list.dragged.borrow().is_empty() {
+    if !app.list.dragged.borrow().is_empty() || marked(data) {
         app.jobs.start(app.hwnd, job, 0);
         return true;
     }
@@ -99,15 +102,72 @@ pub fn take(data: &IDataObject, dir: &str, effect: DROPEFFECT) -> bool {
         app.jobs.start(app.hwnd, job, ticket);
         return true;
     }
-    // This program may delete its files as soon as the drop returns.
-    let done = jobs::perform(app.hwnd, job, 0);
-    app.finished(done);
+    // This program may delete its files as soon as the drop returns, so wait
+    // here. Our own copying needs its own thread to stay fast.
+    app.jobs.start(app.hwnd, job, 0);
+    let mut msg = MSG::default();
+    while app.jobs.busy() {
+        if unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 <= 0 {
+            unsafe { PostQuitMessage(0) };
+            break;
+        }
+        crate::dispatch(&msg);
+    }
     true
 }
+
+// Our windows never delete dragged files themselves, so the one that takes them
+// does not have to keep the other waiting.
+fn own_mark() -> FORMATETC {
+    FORMATETC {
+        cfFormat: unsafe { RegisterClipboardFormatW(w!("Pliki.Dragged")) } as u16,
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL.0 as u32,
+        ..Default::default()
+    }
+}
+pub fn mark(data: &IDataObject) {
+    unsafe {
+        let Ok(memory) = GlobalAlloc(GHND, 4) else {
+            return;
+        };
+        let medium = STGMEDIUM {
+            tymed: TYMED_HGLOBAL.0 as u32,
+            u: STGMEDIUM_0 { hGlobal: memory },
+            ..Default::default()
+        };
+        if data.SetData(&own_mark(), &medium, true).is_err() {
+            let _ = GlobalFree(Some(memory));
+        }
+    }
+}
+fn marked(data: &IDataObject) -> bool {
+    unsafe { data.QueryGetData(&own_mark()) == S_OK }
+}
+
+// Files cannot go where they already are, nor a folder into itself.
+fn pointless(paths: &[String], target: &str, copying: bool) -> bool {
+    let into_itself = |path: &String| Path::new(target).starts_with(path);
+    paths.iter().any(into_itself)
+        || !copying && !paths.is_empty() && jobs::all_inside(paths, target)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Zone {
+    List,
+    Tabs,
+    Tree,
+}
+// Holding files over a tab this long shows its folder.
+const PAUSE: Duration = Duration::from_millis(600);
 
 #[implement(IDropTarget)]
 pub struct Target {
     hwnd: HWND,
+    zone: Zone,
+    // The tab under the files and since when.
+    tab: Cell<Option<(usize, Instant)>>,
     helper: Option<IDropTargetHelper>,
     data: RefCell<Option<IDataObject>>,
     folder: RefCell<Option<(String, IDropTarget)>>,
@@ -116,17 +176,21 @@ pub struct Target {
 }
 
 impl Target {
-    pub fn register(hwnd: HWND) -> Result<()> {
+    pub fn register(hwnd: HWND, zone: Zone) -> Result<()> {
+        unsafe { RegisterDragDrop(hwnd, &Self::make(hwnd, zone)) }
+    }
+    pub fn make(hwnd: HWND, zone: Zone) -> IDropTarget {
         unsafe {
-            let target: IDropTarget = Self {
+            Self {
                 hwnd,
+                zone,
+                tab: Cell::default(),
                 helper: CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok(),
                 data: RefCell::default(),
                 folder: RefCell::default(),
                 last: Cell::default(),
             }
-            .into();
-            RegisterDragDrop(hwnd, &target)
+            .into()
         }
     }
     fn leave(&self) {
@@ -136,13 +200,51 @@ impl Target {
             }
         }
     }
+    // Takes away the marks left by dragging.
+    fn unmark(&self) {
+        self.tab.set(None);
+        if let Some(app) = app() {
+            match self.zone {
+                Zone::List => app.list.point_at(-1),
+                Zone::Tabs => drop(app.tab_under(None)),
+                Zone::Tree => drop(app.sidebar.drag_over(None)),
+            }
+        }
+    }
     fn place(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL) -> Option<String> {
         let app = app()?;
-        let list = &app.list;
         let mut point = POINT { x: pt.x, y: pt.y };
         unsafe {
             let _ = ScreenToClient(self.hwnd, &mut point);
         }
+        let target = match self.zone {
+            Zone::List => self.over_list(&app, point),
+            Zone::Tabs => self.over_tabs(&app, point)?,
+            Zone::Tree => app.sidebar.drag_over(Some(point))?,
+        };
+        // The menu of the right button can make a copy in the same folder.
+        let copying = keys.0 & (MK_CONTROL.0 | MK_RBUTTON.0) != 0;
+        let fine = Path::new(&target).is_absolute()
+            && !pointless(&app.list.dragged.borrow(), &target, copying);
+        fine.then_some(target)
+    }
+    fn over_tabs(&self, app: &App, point: POINT) -> Option<String> {
+        let Some((index, path)) = app.tab_under(Some(point)) else {
+            self.tab.set(None);
+            return None;
+        };
+        match self.tab.get() {
+            Some((old, since)) if old == index => {
+                if since.elapsed() >= PAUSE {
+                    app.show_tab(index);
+                }
+            }
+            _ => self.tab.set(Some((index, Instant::now()))),
+        }
+        Some(path)
+    }
+    fn over_list(&self, app: &App, point: POINT) -> String {
+        let list = &app.list;
         let area = crate::client(self.hwnd);
         let step = area.bottom / 8;
         if point.y > area.bottom - 28 || point.y < 52 {
@@ -155,18 +257,7 @@ impl Target {
         let index = list.hit(point);
         let folder = list.folder_at(index);
         list.point_at(if folder.is_some() { index } else { -1 });
-        let current = list.path();
-        let own = !list.dragged.borrow().is_empty();
-        let target = folder.unwrap_or_else(|| current.clone());
-        let choice = MODIFIERKEYS_FLAGS(MK_CONTROL.0 | MK_RBUTTON.0);
-        if !Path::new(&target).is_absolute()
-            || list.dragged.borrow().contains(&target)
-            // Moving files to where they already are does nothing.
-            || own && target == current && keys.0 & choice.0 == 0
-        {
-            return None;
-        }
-        Some(target)
+        folder.unwrap_or_else(|| list.path())
     }
     fn over(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) {
         let place = self.place(keys, pt);
@@ -247,9 +338,7 @@ impl IDropTarget_Impl for Target_Impl {
                 let _ = helper.DragLeave();
             }
         }
-        if let Some(app) = app() {
-            app.list.point_at(-1);
-        }
+        self.unmark();
         Ok(())
     }
     fn Drop(
@@ -272,9 +361,7 @@ impl IDropTarget_Impl for Target_Impl {
         }
         let target = self.folder.take();
         self.data.take();
-        if let Some(app) = app() {
-            app.list.point_at(-1);
-        }
+        self.unmark();
         let (buttons, chosen) = self.last.get();
         if let Some((place, target)) = target {
             if buttons & MK_RBUTTON.0 == 0
@@ -299,4 +386,16 @@ impl IDropTarget_Impl for Target_Impl {
         }
         Ok(())
     }
+}
+
+#[test]
+fn files_stay_out_of_themselves() {
+    let paths = [r"C:\a\x", r"C:\a\y"].map(String::from);
+    assert!(pointless(&paths, r"C:\a\x", true));
+    assert!(pointless(&paths, r"C:\a\x\deep", true));
+    assert!(!pointless(&paths, r"C:\a\xy", false));
+    assert!(pointless(&paths, r"C:\a", false));
+    assert!(!pointless(&paths, r"C:\a", true));
+    // Another program: nothing is known yet.
+    assert!(!pointless(&[], r"C:\a", false));
 }

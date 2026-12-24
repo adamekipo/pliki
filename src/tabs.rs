@@ -245,6 +245,28 @@ impl App {
         true
     }
 
+    // The tab under dragged files. Without a point the mark goes away.
+    pub fn tab_under(&self, point: Option<POINT>) -> Option<(usize, String)> {
+        let index = match point.map(|point| self.spot(point)) {
+            Some(Spot::Tab(i) | Spot::Cross(i)) => i,
+            _ => {
+                self.point_tab(Spot::Nothing);
+                return None;
+            }
+        };
+        self.point_tab(Spot::Tab(index));
+        let current = index == self.tabs.current.get();
+        let path = if current {
+            self.list.path()
+        } else {
+            self.tabs.all.borrow()[index].path.clone()
+        };
+        Some((index, path))
+    }
+    pub fn strip(&self) -> HWND {
+        self.tabs.strip.get()
+    }
+
     // The strip on screen
     pub fn place_tabs(&self) {
         let title = self.areas().title;
@@ -280,6 +302,8 @@ impl App {
             }
             let _ = MoveWindow(self.tabs.strip.get(), title.left, title.top, w, h, true);
         }
+        // The widths of the tabs depend on the whole strip.
+        self.repaint_tabs();
     }
     fn repaint_tabs(&self) {
         unsafe {
