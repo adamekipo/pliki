@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-24 01:04 +0100 — Claude Code (Opus 5.6)
+<!-- session-id: 8a6eb61e-7243-4d38-a074-8f1a3109a194 -->
+- Cel: Opublikować historię Plików z filmem na LinkedIn i GitHubie
+- Rezultat: Publikacja na LinkedIn jest dostępna publicznie: https://lnkd.in/p/dHmeaTaE. Tekst po angielsku, film 45 s z miniaturą i opisem alternatywnym, polskie tłumaczenie w dwóch komentarzach. README po angielsku i po polsku z filmem i wykresem jest na GitHubie.
+- Zmiany: PROJECT_STATE.md, SESSION_HISTORY.md; kod programu bez zmian.
+- Weryfikacja: Odczytana strona publikacji: pełny tekst, film i oba komentarze; strona GitHub z filmem i obrazami sprawdzona w Chrome.
+- Otwarte / następny krok: Zebrać uwagi czytelników, zwłaszcza o wolnych folderach. Bez testu na Windows 11, instalator bez podpisu.
+
 ## 2026-12-24 00:52 +0100 — Claude Code (Opus 5.6)
 <!-- session-id: 41866dca-7565-4fe8-b44e-95f13d1cc43d -->
 - Cel: Naprawić miniatury PNG zauważone na zrzucie do README

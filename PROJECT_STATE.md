@@ -37,7 +37,8 @@ Ostatnia aktualizacja: 2026-12-24
 
 ## Otwarte sprawy i następny krok
 
-- Następny krok: film, nowy opis na GitHubie i historia na LinkedIn (po angielsku, z polskim tłumaczeniem). Na LinkedIn nic nie publikować bez wyraźnej zgody użytkownika.
+- Opis na GitHubie jest po angielsku (`README.md`) i po polsku (`README.pl.md`), z filmem, wykresem i zrzutami z wymyślonymi folderami. Film i liczby pochodzą z pomiarów 0.10.0, tło nagrań to `E:\Temp\Test`. Po zmianie wyglądu lub szybkości odświeżyć `docs/obrazy` i tabelę wyników. Historia z filmem została opublikowana na LinkedIn 2026-12-24 na polecenie użytkownika.
+- Następny krok: zebrać uwagi użytkownika i czytelników, zwłaszcza zgłoszenia wolnych folderów.
 - Własne drzewo nie jest widoczne dla czytników ekranu, wcześniej zapewniała to kontrolka Windows.
 - Zmianę z innego programu lista pokazuje po ok. 0,6 s, bo tyle zbiera ją powłoka Windows.
 - Na koncie użytkownika działa instalacja: 0.6.0 zainstalował sam i potwierdził Win+E, 0.7.0, 0.8.0, 0.9.0 i 0.10.0–0.10.2 wgrał agent przez `tools\update.ps1` (2026-12-24). Nie sprawdzono jeszcze otwierania folderów z innych programów ani pełnego odinstalowania z prawdziwego konta.
