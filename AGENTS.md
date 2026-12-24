@@ -5,7 +5,7 @@ Polecenie użytkownika określa cel bieżącego zadania. Dokumenty projektowe (s
 
 ## Profil projektu
 
-Budujemy osobisty eksplorator plików w Rust na Windows 10 x64, obsługiwany myszą i klawiaturą. Wykrywaj dostępne dyski podczas działania aplikacji.
+Budujemy osobisty eksplorator plików w Rust na Windows 10 x64, obsługiwany myszą i klawiaturą. Wykrywaj dostępne dyski podczas działania aplikacji. Repozytorium jest publiczne: nie zapisuj w nim ani w publikacjach parametrów komputera użytkownika.
 
 ## Start każdej sesji
 

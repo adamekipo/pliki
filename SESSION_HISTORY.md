@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-24 08:33 +0100 — Claude Code (Opus 5.6)
+<!-- session-id: 45548c5d-b037-43c0-aa71-7acd678aa0f0 -->
+- Cel: Znaleźć i zainstalować skille do animacji w stylu anime o Plikach
+- Rezultat: Wybrano pięć skilli: anime-cel oraz cztery z calesthio/generative-media-skills. Instalacja nie została wykonana.
+- Zmiany: PROJECT_STATE.md, SESSION_HISTORY.md; kod programu bez zmian.
+- Weryfikacja: Przegląd plików: licencja MIT, zależność npm puppeteer-core, w skryptach nie znaleziono wysyłania danych. Bez próbnego renderu.
+- Otwarte / następny krok: Zainstalować skille, zrobić próbny render, napisać scenariusz.
+
 ## 2026-12-24 01:04 +0100 — Claude Code (Opus 5.6)
 <!-- session-id: 8a6eb61e-7243-4d38-a074-8f1a3109a194 -->
 - Cel: Opublikować historię Plików z filmem na LinkedIn i GitHubie
