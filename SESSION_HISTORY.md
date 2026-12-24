@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-24 23:56 +0100 — Claude (Opus 5.6)
+<!-- session-id: aa21181a-02c0-40e8-bcf4-d99d91d038a9 -->
+- Cel: Wydać i zainstalować 0.13.1
+- Rezultat: 0.13.1 na GitHubie i na koncie użytkownika
+- Zmiany: Cargo.toml, Cargo.lock, TECH_STACK.md, PROJECT_STATE.md
+- Weryfikacja: check.ps1 kod 0, navigation, tabs::window i installing kod 0; Defender czysty; pobrany i zainstalowany plik zgodne z wydanymi
+- Otwarte / następny krok: Kliknięcie przycisku z robotem na żywo
+
 ## 2026-12-24 23:50 +0100 — Claude (Opus 5.6)
 <!-- session-id: aa21181a-02c0-40e8-bcf4-d99d91d038a8 -->
 - Cel: Przycisk z robotem ma otwierać aplikację Claude zamiast Claude Code w terminalu

@@ -5,7 +5,7 @@ Ostatnia aktualizacja: 2026-12-24
 ## Bieżący stan
 
 - Cel użytkownika to prosty, osobisty eksplorator plików w Rust dla Windows 10 x64.
-- Wersja 0.13.0 w Rust i windows-rs, z własną listą plików zamiast widoku Windows. Uruchom `Pliki.exe` z katalogu projektu. Budowanie i testy opisują `TECH_STACK.md` oraz `docs/prototyp.md`.
+- Wersja 0.13.1 w Rust i windows-rs, z własną listą plików zamiast widoku Windows. Uruchom `Pliki.exe` z katalogu projektu. Budowanie i testy opisują `TECH_STACK.md` oraz `docs/prototyp.md`.
 - Projekt jest w Gicie na gałęzi `main` i w publicznym repozytorium https://github.com/adamekipo/pliki (prośba użytkownika z 2026-12-23). Nie wysyłać tam nazw klientów, prywatnych ścieżek ani zrzutów z prawdziwymi folderami. Tagi: `v0.1.2` przed zmianą wyglądu, `v0.2.0` nowy wygląd na liście Windows, `v0.3.0` własna lista, `v0.4.0` cofanie operacji, `v0.5.0` szybkie kopiowanie i instalator, `v0.6.0` szybkie przenoszenie i trwałe usuwanie, `v0.7.0` Ostatnie jak w Windows, `v0.8.0` przyklejone foldery w drzewie, ramka, PowerShell i powrót do zamkniętego okna, `v0.9.0` karty, podgląd, skok do folderu, filtr, rozmiary folderów, `v0.10.0` własne ikony, drzewo, ramka i zmiana nazwy bez kontrolek Windows.
 
 ## Ostatni rezultat
@@ -44,7 +44,7 @@ Ostatnia aktualizacja: 2026-12-24
 - Zacięcia 260–480 ms przy otwieraniu folderów i podglądu (2026-12-24, wcześniej nierozpoznane): po krótkiej przerwie w rysowaniu pierwszy `BitBlt` czeka ok. 310 ms, na równi w innych programach. Wszystko wskazuje na usypianie karty graficznej (wniosek z pomiarów, nie odczyt stanu karty). `src/awake.rs` przez 30 s od ostatniego użycia okna rysuje co 15 ms jeden punkt; na baterii nie. Przerwa ponad 50 ms już usypia kartę, a zegar ustawiony na 40 ms bywał spóźniony i dawał postój 500 ms co kilka sekund. Zostaje ok. 60 ms raz na kilka sekund, jak w zwykłym oknie testowym. Rysuje go wątek okna: z osobnego wątku okno raz na ok. 40 uruchomień traciło tło, a punkt w osobnym okienku działał słabiej, rysowanie w pamięci zwykłej ani Direct3D nie pomaga. Najdłuższe otwarcie folderu 440–500 → 14 ms, podgląd ok. 320 → 17–45 ms. Obciążenie procesora takie samo w użyciu i po 30 s spoczynku (78–141 i 109 ms na 5 s, głównie pętla testu); poboru prądu nie zmierzono. Po dłuższym bezruchu pierwsza czynność może jeszcze trafić na budzenie. Podgląd odsłania się dopiero z gotową treścią.
 - Następny krok: zebrać uwagi użytkownika i czytelników, zwłaszcza zgłoszenia wolnych folderów.
 - Własne drzewo nie jest widoczne dla czytników ekranu, wcześniej zapewniała to kontrolka Windows.
-- Na koncie użytkownika działa instalacja: 0.6.0 zainstalował sam i potwierdził Win+E, 0.7.0, 0.8.0, 0.9.0, 0.10.0–0.10.2, 0.11.0, 0.12.0 i 0.13.0 wgrał agent przez `tools\update.ps1` (2026-12-24). Nie sprawdzono jeszcze otwierania folderów z innych programów ani pełnego odinstalowania z prawdziwego konta.
+- Na koncie użytkownika działa instalacja: 0.6.0 zainstalował sam i potwierdził Win+E, 0.7.0, 0.8.0, 0.9.0, 0.10.0–0.10.2, 0.11.0, 0.12.0, 0.13.0 i 0.13.1 wgrał agent przez `tools\update.ps1` (2026-12-24). Nie sprawdzono jeszcze otwierania folderów z innych programów ani pełnego odinstalowania z prawdziwego konta.
 - Kosz zostaje bez zmian, użytkownik z niego nie korzysta (decyzja z 2026-12-23). Usuwanie do Kosza 1000 plików luzem trwa ok. 7 s.
 - Plik nie ma podpisu cyfrowego. Skan Defenderem jest czysty, ale braku blokady w przyszłości nie da się zagwarantować bez certyfikatu do podpisywania kodu. Nie dodawać wyjątków w Defenderze.
 - Windows Explorer zostaje dla ikony Explorera na pasku zadań, Kosza, Panelu sterowania, okien „Otwórz/Zapisz” i programów, które uruchamiają `explorer.exe` wprost.
@@ -53,6 +53,6 @@ Ostatnia aktualizacja: 2026-12-24
 - Ctrl+Z nie cofa trwałego usunięcia, zastąpienia plików nową wersją, wklejania załączników (np. z poczty) ani operacji wykonanych w innych programach.
 - Nie sprawdzono skalowania ekranu innego niż 100% ani dysków sieciowych i USB.
 - Licencja repozytorium: MIT (decyzja użytkownika z 2026-12-23), plik `LICENSE`. Autor podpisany jako adamkowalski.pl.
-- Przycisk z robotem otwiera folder w trybie Work aplikacji Claude (link `claude://cowork/new?folder=`) zamiast Claude Code w terminalu. Zmiana z 2026-12-24 jest w kodzie, jeszcze niewydana; kliknięcia na żywo nie sprawdzono.
+- Przycisk z robotem otwiera folder w trybie Work aplikacji Claude (link `claude://cowork/new?folder=`) zamiast Claude Code w terminalu. Wersja 0.13.1 (2026-12-24), zainstalowana i opublikowana na GitHubie; kliknięcia na żywo nie sprawdzono.
 - Nie sprawdzono wersji x64 na innym komputerze.
 - Gałąź `szkic/petrol` (tylko lokalna) zawiera niedziałający szkic odrzuconego wariantu „Teczka”.
