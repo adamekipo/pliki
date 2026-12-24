@@ -5,6 +5,15 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-24 19:03 +0100 — Claude Opus 5.6
+<!-- session-id: 64db6306-5e8b-499d-8bce-8604b38feece -->
+- Cel: Wydanie 0.12.0 na prośbę użytkownika
+- Rezultat: Commit 7410bab wysłany, 0.12.0 zainstalowana u użytkownika i opublikowana na GitHubie. README po angielsku i polsku opisuje panele i ma świeże zrzuty.
+- Zmiany: Cargo.toml, Cargo.lock, README.md, README.pl.md, docs/obrazy/okno.png i panele.png
+- Weryfikacja: Defender: oba instalatory czyste; zainstalowany plik zgodny z instalatorem, rejestr 0.12.0; plik z Releases pobrany bez logowania zgodny
+- Otwarte / następny krok: Nie sprawdzono przeciągania fizyczną myszą ani skalowania innego niż 100%. Już otwarte okna działają w starej wersji do ponownego otwarcia.
+
+
 ## 2026-12-24 18:46 +0100 — Claude Opus 5.6
 <!-- session-id: 9ba57e86-39ae-4f6c-a02d-15f4aba1aef7 -->
 - Cel: Karty w 2 i 3 kolumnach oraz 4 kaflach, ekstremalnie szybko i w Rust
