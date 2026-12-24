@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-24 08:48 +0100 — Claude Code (Opus 5.6)
+<!-- session-id: 4d091a42-af88-481f-bbf9-003d161bc88a -->
+- Cel: Usunąć parametry komputera z historii repozytorium
+- Rezultat: Historia main i 12 oznaczeń wydań przepisana i podmieniona na GitHubie za zgodą użytkownika. Końcowa wersja plików bez zmian, identyfikatory zapisów nowe.
+- Zmiany: Dawne wersje dokumentów, wykresów i .cargo/config.toml (kompilacja dla AVX2); lokalna gałąź szkic/petrol przepisana, niewysłana.
+- Weryfikacja: Przeszukane wszystkie wersje plików: brak danych. 33 zapisy przed i po, ta sama końcowa zawartość. Instalator pobiera się bez logowania. tools/check.ps1 OK.
+- Otwarte / następny krok: Stare zapisy są jeszcze widoczne na GitHubie pod bezpośrednimi adresami. Usunie je pomoc GitHuba na zgłoszenie właściciela. Starych klonów nie wysyłać.
+
 ## 2026-12-24 08:45 +0100 — Claude Code (Opus 5.6)
 <!-- session-id: 6a81a6cb-1d4b-45d8-b0fe-6e803287e77e -->
 - Cel: Wstawić publikację na LinkedIn od nowa bez parametrów komputera
