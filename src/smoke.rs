@@ -37,6 +37,7 @@ fn wait(time: u64) {
     pump_until("pause", || start.elapsed() > Duration::from_millis(time));
 }
 
+mod agents;
 mod changes;
 mod dragging;
 mod panes;

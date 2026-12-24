@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod agents;
 mod awake;
 mod copy;
 mod disk;
@@ -52,7 +53,7 @@ const TILES: usize = 106;
 const LESS: usize = 107;
 const MORE: usize = 108;
 const PIN: usize = 109;
-const CLAUDE: usize = 116;
+const AGENTS: usize = 116;
 const CREATE: usize = 117;
 // 110 to 113 are the address, the tree, the list and the pinned folders.
 const CONSOLE: usize = 114;
@@ -69,7 +70,7 @@ const BUTTONS: &[(usize, &str, &str)] = &[
     (filter::BUTTON, "\u{e71c}", "Filtruj ten folder (Ctrl+F)"),
     (UP, "\u{e74a}", "Folder wyżej (Alt+↑)"),
     (CONSOLE, "\u{e756}", "Otwórz tu PowerShell"),
-    (CLAUDE, "\u{e99a}", "Otwórz folder w aplikacji Claude"),
+    (AGENTS, "\u{e99a}", "Otwórz folder w programie z AI"),
     (CREATE, "\u{e8f4}", "Nowy folder (Ctrl+Shift+N)"),
     (COPY, "\u{e8c8}", "Kopiuj ścieżkę"),
     (PIN, "\u{e734}", "Dodaj do ulubionych"),
@@ -124,6 +125,7 @@ struct App {
     preview: preview::Preview,
     jobs: jobs::Jobs,
     jump: jump::Jump,
+    agents: agents::Chooser,
     transfers: RefCell<Vec<drop::Transfer>>,
     closing: Cell<bool>,
     tabs: tabs::Tabs,
@@ -176,6 +178,9 @@ extern "system" fn button_proc(
                         dwHoverTime: 0,
                     };
                     let _ = TrackMouseEvent(&mut track);
+                    if now == AGENTS {
+                        app.expect_agents();
+                    }
                 }
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
@@ -303,6 +308,7 @@ impl App {
                 preview: preview::Preview::default(),
                 jobs: jobs::Jobs::default(),
                 jump: jump::Jump::default(),
+                agents: agents::Chooser::default(),
                 transfers: RefCell::default(),
                 closing: Cell::new(false),
                 tabs: Default::default(),
@@ -780,7 +786,7 @@ impl App {
             filter::BUTTON => self.show_filter(true),
             NEXT => self.list().travel(How::Next),
             CONSOLE => self.console(),
-            CLAUDE => self.claude(),
+            AGENTS => self.show_agents(AGENTS),
             UP => self.list().up(),
             CREATE => {
                 self.focus_list();
@@ -834,6 +840,9 @@ impl App {
             return used;
         }
         let alt = key_down(VK_MENU);
+        if let Some(used) = self.chooser_key(msg.hwnd, key) {
+            return used;
+        }
         if let Some(used) = self.jump_key(msg.hwnd, key, ctrl) {
             return used;
         }
@@ -946,19 +955,6 @@ impl App {
         });
         self.focus_list();
     }
-    // A new thread in the Work mode of the Claude app, with this folder.
-    fn claude(&self) {
-        let dir = self.list().path();
-        if !std::path::Path::new(&dir).is_absolute() {
-            return;
-        }
-        let window = self.hwnd.0 as usize;
-        std::thread::spawn(move || {
-            let _com = shell::Com::new();
-            launch(HWND(window as *mut _), &claude_link(&dir), "", "");
-        });
-        self.focus_list();
-    }
     fn failed(&self, path: &str, error: std::io::Error) {
         self.address();
         unsafe {
@@ -984,25 +980,6 @@ fn send_path(window: HWND, path: String) {
             std::mem::drop(Box::from_raw(path));
         }
     }
-}
-
-fn claude_link(dir: &str) -> String {
-    let mut link = String::from("claude://cowork/new?folder=");
-    for byte in dir.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-            link.push(byte as char);
-        } else {
-            link.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    link
-}
-#[test]
-fn the_link_keeps_the_whole_path() {
-    assert_eq!(
-        claude_link(r"C:\Zdjęcia & #1+2 100%"),
-        "claude://cowork/new?folder=C%3A%5CZdj%C4%99cia%20%26%20%231%2B2%20100%25"
-    );
 }
 
 fn launch(window: HWND, file: &str, args: &str, dir: &str) {

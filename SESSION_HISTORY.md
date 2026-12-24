@@ -5,6 +5,22 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-25 00:27 +0100 — Claude (Opus 5.6)
+<!-- session-id: aa21181a-02c0-40e8-bcf4-d99d91d038b1 -->
+- Cel: Lista programów z AI w stylu Plików i wydanie 0.13.2
+- Rezultat: Własna lista z ikonami zainstalowanych programów, otwarcie ok. 6 ms, ikony czytane w osobnych wątkach od najechania na przycisk
+- Zmiany: src/agents.rs, src/agents/chooser.rs, src/smoke/agents.rs (nowe), main.rs, smoke.rs, Cargo.toml, Cargo.lock, README.md, docs/prototyp.md, TECH_STACK.md, PROJECT_STATE.md
+- Weryfikacja: check.ps1 kod 0 (26 testów), agents::window, navigation, operations, panes, tabs, jump, installing kod 0; zrzut listy; Defender czysty
+- Otwarte / następny krok: Start programów z listy na żywo
+
+## 2026-12-25 00:08 +0100 — Claude (Opus 5.6)
+<!-- session-id: aa21181a-02c0-40e8-bcf4-d99d91d038b0 -->
+- Cel: Wybór programu z AI pod przyciskiem z robotem
+- Rezultat: Menu z zainstalowanymi: Claude, Codex, Antigravity, Antigravity IDE; w kodzie, bez commita i wydania
+- Zmiany: src/agents.rs (nowy), main.rs, menu.rs, README.md, docs/prototyp.md, PROJECT_STATE.md
+- Weryfikacja: check.ps1 i testy navigation, panes::panes, tabs::window; test installed_agents znalazł wszystkie cztery; parametry sprawdzone w kodzie Codexa i w rejestrze
+- Otwarte / następny krok: Kliknięcie menu i start programów na żywo; decyzja o wydaniu 0.13.2
+
 ## 2026-12-24 23:56 +0100 — Claude (Opus 5.6)
 <!-- session-id: aa21181a-02c0-40e8-bcf4-d99d91d038a9 -->
 - Cel: Wydać i zainstalować 0.13.1
