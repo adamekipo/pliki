@@ -10,7 +10,13 @@ A fast file explorer for Windows, written in Rust. One 1.5 MB file, no administr
 
 "Pliki" is Polish for "files". The interface is in Polish.
 
-## Video, 45 seconds
+## Video, 90 seconds
+
+A short anime about waiting for files to copy, then the measured run. With sound; the narration and captions are in Polish.
+
+https://github.com/user-attachments/assets/6ff91be6-f125-4939-8d66-164efb825fd2
+
+### The measured run in English, 45 seconds
 
 One measured run of each program, side by side and in real time. Pliki finishes after 2 seconds. Its features fill the time Windows Explorer still needs.
 
