@@ -14,7 +14,7 @@ A fast file explorer for Windows, written in Rust. One 1.5 MB file, no administr
 
 A short anime about waiting for files to copy, then the measured run. With sound; the narration and captions are in Polish.
 
-https://github.com/user-attachments/assets/6ff91be6-f125-4939-8d66-164efb825fd2
+https://github.com/user-attachments/assets/ef421dd5-d038-4d5d-b435-1b9c2d6be7f6
 
 ### The measured run in English, 45 seconds
 
