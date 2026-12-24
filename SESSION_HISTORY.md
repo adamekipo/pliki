@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-24 08:59 +0100 — Claude Code (Opus 5.6)
+<!-- session-id: 1e956e9e-191d-4685-bddf-a7f93be52fb3 -->
+- Cel: Założyć repozytorium od nowa pod tym samym adresem
+- Rezultat: Nowe adamekipo/pliki z oczyszczoną historią, 12 oznaczeniami, 4 wydaniami i filmem wgranym od nowa. Poprzednie repozytorium jest prywatne pod nazwą pliki-stare.
+- Zmiany: README.md i README.pl.md: nowy adres filmu.
+- Weryfikacja: Bez logowania: strona, film na obu opisach, obrazy i instalator działają, suma instalatora zgodna. Stare zapisy: 404.
+- Otwarte / następny krok: Usunięcie pliki-stare czeka na potwierdzenie tożsamości przez właściciela na GitHubie.
+
 ## 2026-12-24 08:48 +0100 — Claude Code (Opus 5.6)
 <!-- session-id: 4d091a42-af88-481f-bbf9-003d161bc88a -->
 - Cel: Usunąć parametry komputera z historii repozytorium
