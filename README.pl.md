@@ -55,7 +55,7 @@ U Ciebie czasy będą inne. Zależą od dysku, liczby plików i programu antywir
 | Menu rośnie z każdym zainstalowanym programem | Krótkie menu z operacjami na plikach. Shift + prawy przycisk otwiera menu Windows |
 | Konsola w folderze wymaga kilku kliknięć | Jeden przycisk otwiera PowerShell, drugi Claude Code |
 
-Kopiowanie, wycinanie, wklejanie, przeciąganie, zmiana nazwy pod F2, cofanie pod Ctrl+Z, Kosz, ostatnie pliki i częste foldery działają tak, jak znasz to z Windows.
+Kopiowanie, wycinanie, wklejanie, przeciąganie, zmiana nazwy pod F2, cofanie pod Ctrl+Z, Kosz, ostatnie pliki i częste foldery działają tak, jak znasz to z Windows. Pliki możesz też upuścić na kartę albo na folder w drzewie.
 
 ![Zdjęcie, film, Markdown i PDF otwarte spacją](docs/obrazy/podglady.png)
 
