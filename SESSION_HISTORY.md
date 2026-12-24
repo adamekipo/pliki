@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-24 10:23 +0100 — Claude Code (Opus 5.6)
+<!-- session-id: 0adbb9f4-3fe8-4711-95f5-dd8ed27d845b -->
+- Cel: Dokończyć usuwanie poprzedniego repozytorium
+- Rezultat: Repozytorium pliki-stare usunięte z GitHuba po potwierdzeniu tożsamości przez właściciela. Zostało tylko adamekipo/pliki z oczyszczoną historią.
+- Zmiany: SESSION_HISTORY.md; kod programu bez zmian.
+- Weryfikacja: GitHub zwraca 404 dla pliki-stare. Bez logowania: film na obu opisach, obrazy i instalator działają, suma instalatora zgodna.
+- Otwarte / następny krok: Brak w tej sprawie. Starych klonów i kopii historii nie wysyłać.
+
 ## 2026-12-24 08:59 +0100 — Claude Code (Opus 5.6)
 <!-- session-id: 1e956e9e-191d-4685-bddf-a7f93be52fb3 -->
 - Cel: Założyć repozytorium od nowa pod tym samym adresem
