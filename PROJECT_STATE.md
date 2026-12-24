@@ -37,7 +37,7 @@ Ostatnia aktualizacja: 2026-12-24
 
 ## Otwarte sprawy i następny krok
 
-- Opis na GitHubie jest po angielsku (`README.md`) i po polsku (`README.pl.md`), z filmem, wykresem i zrzutami z wymyślonymi folderami. Film i liczby pochodzą z pomiarów 0.10.0, tło nagrań to `E:\Temp\Test`. Po zmianie wyglądu lub szybkości odświeżyć `docs/obrazy` i tabelę wyników. Historia z filmem została opublikowana na LinkedIn 2026-12-24 na polecenie użytkownika.
+- Opis na GitHubie jest po angielsku (`README.md`) i po polsku (`README.pl.md`), z filmem, wykresem i zrzutami z wymyślonymi folderami. Film i liczby pochodzą z pomiarów 0.10.0, tło nagrań to `E:\Temp\Test`. Po zmianie wyglądu lub szybkości odświeżyć `docs/obrazy` i tabelę wyników. Historia z filmem została opublikowana na LinkedIn 2026-12-24 na polecenie użytkownika. Historia repozytorium jest od 2026-12-24 przepisana bez parametrów komputera; nie wysyłać starych klonów.
 - Następny krok: zebrać uwagi użytkownika i czytelników, zwłaszcza zgłoszenia wolnych folderów.
 - Własne drzewo nie jest widoczne dla czytników ekranu, wcześniej zapewniała to kontrolka Windows.
 - Zmianę z innego programu lista pokazuje po ok. 0,6 s, bo tyle zbiera ją powłoka Windows.
