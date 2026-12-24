@@ -62,7 +62,7 @@ Your times will differ with the drive, the number of files and the antivirus pro
 | Parent folders scroll out of the tree | Parent folders stay at the top of the tree, one click away |
 | Folder sizes are in Properties, one folder at a time | Ctrl+Shift+S counts them all and sorts by size |
 | The menu grows with every program you install | A short menu with file operations. Shift + right click opens the Windows one |
-| A console in the folder takes a few clicks | One button opens PowerShell there, another one Claude Code |
+| A console in the folder takes a few clicks | One button opens PowerShell there, another one opens the folder in the Claude app |
 
 Copy, cut, paste, drag and drop, rename with F2, undo with Ctrl+Z, the Recycle Bin, recent files and frequent folders work the way you know them. You can also drop files on a tab or on a folder in the tree.
 

@@ -69,7 +69,7 @@ const BUTTONS: &[(usize, &str, &str)] = &[
     (filter::BUTTON, "\u{e71c}", "Filtruj ten folder (Ctrl+F)"),
     (UP, "\u{e74a}", "Folder wyżej (Alt+↑)"),
     (CONSOLE, "\u{e756}", "Otwórz tu PowerShell"),
-    (CLAUDE, "\u{e99a}", "Otwórz tu Claude Code"),
+    (CLAUDE, "\u{e99a}", "Otwórz folder w aplikacji Claude"),
     (CREATE, "\u{e8f4}", "Nowy folder (Ctrl+Shift+N)"),
     (COPY, "\u{e8c8}", "Kopiuj ścieżkę"),
     (PIN, "\u{e734}", "Dodaj do ulubionych"),
@@ -779,8 +779,8 @@ impl App {
             BACK => self.list().travel(How::Back),
             filter::BUTTON => self.show_filter(true),
             NEXT => self.list().travel(How::Next),
-            CONSOLE => self.console(""),
-            CLAUDE => self.console("-NoExit -Command claude"),
+            CONSOLE => self.console(),
+            CLAUDE => self.claude(),
             UP => self.list().up(),
             CREATE => {
                 self.focus_list();
@@ -931,7 +931,7 @@ impl App {
             });
         }
     }
-    fn console(&self, args: &'static str) {
+    fn console(&self) {
         let dir = self.list().path();
         if !std::path::Path::new(&dir).is_absolute() {
             return;
@@ -942,7 +942,20 @@ impl App {
             // The full path, so that no file in the folder can take its place.
             let system = places::known(&FOLDERID_System).unwrap_or_default();
             let program = format!(r"{system}\WindowsPowerShell\v1.0\powershell.exe");
-            launch(HWND(window as *mut _), &program, args, &dir);
+            launch(HWND(window as *mut _), &program, "", &dir);
+        });
+        self.focus_list();
+    }
+    // A new thread in the Work mode of the Claude app, with this folder.
+    fn claude(&self) {
+        let dir = self.list().path();
+        if !std::path::Path::new(&dir).is_absolute() {
+            return;
+        }
+        let window = self.hwnd.0 as usize;
+        std::thread::spawn(move || {
+            let _com = shell::Com::new();
+            launch(HWND(window as *mut _), &claude_link(&dir), "", "");
         });
         self.focus_list();
     }
@@ -971,6 +984,25 @@ fn send_path(window: HWND, path: String) {
             std::mem::drop(Box::from_raw(path));
         }
     }
+}
+
+fn claude_link(dir: &str) -> String {
+    let mut link = String::from("claude://cowork/new?folder=");
+    for byte in dir.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            link.push(byte as char);
+        } else {
+            link.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    link
+}
+#[test]
+fn the_link_keeps_the_whole_path() {
+    assert_eq!(
+        claude_link(r"C:\Zdjęcia & #1+2 100%"),
+        "claude://cowork/new?folder=C%3A%5CZdj%C4%99cia%20%26%20%231%2B2%20100%25"
+    );
 }
 
 fn launch(window: HWND, file: &str, args: &str, dir: &str) {

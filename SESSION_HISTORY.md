@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-24 23:50 +0100 — Claude (Opus 5.6)
+<!-- session-id: aa21181a-02c0-40e8-bcf4-d99d91d038a8 -->
+- Cel: Przycisk z robotem ma otwierać aplikację Claude zamiast Claude Code w terminalu
+- Rezultat: Przycisk otwiera link claude://cowork/new?folder= z bieżącym folderem; w kodzie, bez commita i wydania
+- Zmiany: src/main.rs, README.md, docs/prototyp.md, PROJECT_STATE.md
+- Weryfikacja: check.ps1 kod 0 (24 testy, nowy: the_link_keeps_the_whole_path), navigation i tabs::window kod 0; obsługa linku potwierdzona w pomocy Claude i w kodzie zainstalowanej aplikacji; bez kliknięcia na żywo
+- Otwarte / następny krok: Decyzja użytkownika o wydaniu 0.13.1; sprawdzenie przycisku na żywo
+
 ## 2026-12-24 23:35 +0100 — Claude (Opus 5.6)
 <!-- session-id: aa21181a-02c0-40e8-bcf4-d99d91d038a7 -->
 - Cel: Wydać i zainstalować 0.13.0

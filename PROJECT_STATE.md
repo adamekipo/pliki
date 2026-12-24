@@ -53,5 +53,6 @@ Ostatnia aktualizacja: 2026-12-24
 - Ctrl+Z nie cofa trwałego usunięcia, zastąpienia plików nową wersją, wklejania załączników (np. z poczty) ani operacji wykonanych w innych programach.
 - Nie sprawdzono skalowania ekranu innego niż 100% ani dysków sieciowych i USB.
 - Licencja repozytorium: MIT (decyzja użytkownika z 2026-12-23), plik `LICENSE`. Autor podpisany jako adamkowalski.pl.
-- Nie sprawdzono na żywo startu Claude Code z przycisku ani wersji x64 na innym komputerze.
+- Przycisk z robotem otwiera folder w trybie Work aplikacji Claude (link `claude://cowork/new?folder=`) zamiast Claude Code w terminalu. Zmiana z 2026-12-24 jest w kodzie, jeszcze niewydana; kliknięcia na żywo nie sprawdzono.
+- Nie sprawdzono wersji x64 na innym komputerze.
 - Gałąź `szkic/petrol` (tylko lokalna) zawiera niedziałający szkic odrzuconego wariantu „Teczka”.
