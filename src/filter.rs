@@ -1,5 +1,5 @@
 // Narrows the open folder to the names containing what the user types.
-use crate::{App, client, focus, theme};
+use crate::{App, focus, theme};
 use std::cell::Cell;
 use windows::{
     Win32::{
@@ -35,7 +35,7 @@ impl Bar {
 
 impl App {
     pub fn show_filter(&self, on: bool) {
-        if on && !std::path::Path::new(&self.list.path()).is_absolute() {
+        if on && !std::path::Path::new(&self.list().path()).is_absolute() {
             return;
         }
         let bar = &self.filter;
@@ -44,7 +44,7 @@ impl App {
                 let _ = ShowWindow(bar.edit, if on { SW_SHOW } else { SW_HIDE });
                 let _ = SetWindowTextW(bar.edit, w!(""));
             }
-            self.list.set_filter("");
+            self.list().set_filter("");
             self.layout();
         }
         if on {
@@ -61,11 +61,11 @@ impl App {
         }
     }
     fn filter_field(&self) -> RECT {
-        let card = self.areas().card;
+        let card = self.active_card();
         RECT {
             left: card.left + self.px(44),
             top: card.bottom - self.px(HEIGHT - 4),
-            right: (card.left + self.px(44 + 320)).min(card.right - self.px(130)),
+            right: (card.left + self.px(44 + 320)).min(card.right - self.px(110)),
             bottom: card.bottom - self.px(10),
         }
     }
@@ -95,10 +95,10 @@ impl App {
         theme::shape(dc, &inner, self.px(5), theme::PAPER, theme::ACCENT);
         let count = RECT {
             left: field.right + self.px(12),
-            right: self.areas().card.right - self.px(12),
+            right: self.active_card().right - self.px(12),
             ..field
         };
-        let (shown, all) = self.list.filtered();
+        let (shown, all) = self.list().filtered();
         let text = format!("{shown} z {all}");
         theme::label(dc, &text, &count, self.fonts.tree, muted, DT_LEFT);
     }
@@ -107,7 +107,7 @@ impl App {
         if self.filter.open.get() {
             let field = self.filter_field();
             let area = RECT {
-                right: client(self.hwnd).right,
+                right: self.active_card().right,
                 ..field
             };
             unsafe {
@@ -117,7 +117,7 @@ impl App {
     }
     pub fn filter_changed(&self) {
         if self.filter.open.get() {
-            self.list.set_filter(&crate::text(self.filter.edit));
+            self.list().set_filter(&crate::text(self.filter.edit));
             self.refresh_filter();
         }
     }
@@ -128,7 +128,7 @@ impl App {
             return Some(true);
         }
         let inside = hwnd == self.filter.edit;
-        if !self.filter.open.get() || !inside && hwnd != self.list.hwnd {
+        if !self.filter.open.get() || !inside && hwnd != self.list().hwnd {
             return None;
         }
         match key {
@@ -138,7 +138,7 @@ impl App {
                 Some(true)
             }
             VK_RETURN | VK_DOWN | VK_TAB if inside => {
-                self.list.choose_first();
+                self.list().choose_first();
                 self.focus_list();
                 Some(true)
             }

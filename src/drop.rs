@@ -81,7 +81,7 @@ pub fn take(data: &IDataObject, dir: &str, effect: DROPEFFECT) -> bool {
     } else {
         Job::Copy { paths, dir }
     };
-    if !app.list.dragged.borrow().is_empty() || marked(data) {
+    if !app.dragged().is_empty() || marked(data) {
         app.jobs.start(app.hwnd, job, 0);
         return true;
     }
@@ -205,7 +205,11 @@ impl Target {
         self.tab.set(None);
         if let Some(app) = app() {
             match self.zone {
-                Zone::List => app.list.point_at(-1),
+                Zone::List => {
+                    if let Some(list) = app.list_of(self.hwnd) {
+                        list.point_at(-1);
+                    }
+                }
                 Zone::Tabs => drop(app.tab_under(None)),
                 Zone::Tree => drop(app.sidebar.drag_over(None)),
             }
@@ -218,14 +222,13 @@ impl Target {
             let _ = ScreenToClient(self.hwnd, &mut point);
         }
         let target = match self.zone {
-            Zone::List => self.over_list(&app, point),
+            Zone::List => self.over_list(&app, point)?,
             Zone::Tabs => self.over_tabs(&app, point)?,
             Zone::Tree => app.sidebar.drag_over(Some(point))?,
         };
         // The menu of the right button can make a copy in the same folder.
         let copying = keys.0 & (MK_CONTROL.0 | MK_RBUTTON.0) != 0;
-        let fine = Path::new(&target).is_absolute()
-            && !pointless(&app.list.dragged.borrow(), &target, copying);
+        let fine = Path::new(&target).is_absolute() && !pointless(&app.dragged(), &target, copying);
         fine.then_some(target)
     }
     fn over_tabs(&self, app: &App, point: POINT) -> Option<String> {
@@ -243,8 +246,8 @@ impl Target {
         }
         Some(path)
     }
-    fn over_list(&self, app: &App, point: POINT) -> String {
-        let list = &app.list;
+    fn over_list(&self, app: &App, point: POINT) -> Option<String> {
+        let list = app.list_of(self.hwnd)?;
         let area = crate::client(self.hwnd);
         let step = area.bottom / 8;
         if point.y > area.bottom - 28 || point.y < 52 {
@@ -257,7 +260,7 @@ impl Target {
         let index = list.hit(point);
         let folder = list.folder_at(index);
         list.point_at(if folder.is_some() { index } else { -1 });
-        folder.unwrap_or_else(|| list.path())
+        Some(folder.unwrap_or_else(|| list.path()))
     }
     fn over(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) {
         let place = self.place(keys, pt);
@@ -382,7 +385,9 @@ impl IDropTarget_Impl for Target_Impl {
             }
         }
         if let Some(app) = app() {
-            app.list.changed();
+            for list in app.lists() {
+                list.changed();
+            }
         }
         Ok(())
     }

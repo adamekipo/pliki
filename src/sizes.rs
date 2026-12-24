@@ -155,12 +155,14 @@ pub fn counted(app: &App, report: Report) {
     KNOWN.with_borrow_mut(|known| known.extend(report.sizes));
     match report.finished {
         Some(folder) => {
-            if !folder.is_empty() {
-                app.list.largest_first(&folder);
+            for list in app.lists() {
+                if !folder.is_empty() {
+                    list.largest_first(&folder);
+                }
+                list.refresh();
             }
-            app.list.refresh();
         }
-        None => app.list.repaint(),
+        None => app.lists().iter().for_each(|list| list.repaint()),
     }
 }
 

@@ -19,12 +19,12 @@ fn window() -> Result<()> {
     let hwnd = create(RECENT)?;
     let a = app().unwrap();
     pump_until("ostatnie", || count(&a) == 5);
-    a.list.pick(&["Tajne 1.txt", "Tajne 3.txt", "Miejsce"]);
+    a.list().pick(&["Tajne 1.txt", "Tajne 3.txt", "Miejsce"]);
     menu::execute(&a, menu::HIDE)?;
     pump_until("ukryte", || count(&a) == 2);
     // Opening it again does not reveal it.
     places::record(&files[1]);
-    a.list.refresh();
+    a.list().refresh();
     wait(300);
     assert_eq!(count(&a), 2);
     assert!(std::path::Path::new(&files[1]).is_file());

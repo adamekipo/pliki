@@ -13,8 +13,11 @@ pub(super) extern "system" fn header_proc(
         match msg {
             WM_ERASEBKGND => return LRESULT(1),
             WM_PAINT => {
-                if let Some(app) = app() {
-                    app.list.paint_header(hwnd, &app.fonts);
+                if let Some(app) = app()
+                    && let Ok(parent) = GetParent(hwnd)
+                    && let Some(list) = app.list_of(parent)
+                {
+                    list.paint_header(hwnd, &app.fonts);
                     return LRESULT(0);
                 }
             }

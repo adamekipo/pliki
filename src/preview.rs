@@ -81,7 +81,7 @@ impl App {
         self.preview.shown.borrow().is_some()
     }
     pub fn show_preview(&self) {
-        let Some((path, entry)) = self.list.focused_file() else {
+        let Some((path, entry)) = self.list().focused_file() else {
             return;
         };
         // With an open preview such a file shows only its name.
@@ -251,7 +251,7 @@ impl App {
             }
         }
         for next in [true, false] {
-            if let Some((_, path, entry)) = self.list.beside(next, load::supported)
+            if let Some((_, path, entry)) = self.list().beside(next, load::supported)
                 && !self
                     .preview
                     .ready
@@ -447,7 +447,7 @@ impl App {
     }
     pub fn follow_preview(&self) {
         self.preview.following.set(false);
-        let now = self.list.focused_file().map(|(path, _)| path);
+        let now = self.list().focused_file().map(|(path, _)| path);
         let old = self.preview.shown.borrow().as_ref().map(|s| s.0.clone());
         if old.is_some() && now.is_some() && old != now {
             self.show_preview();
@@ -467,7 +467,7 @@ impl App {
     }
     // Whether the key was used up, or nothing when it is for others.
     pub fn preview_key(&self, hwnd: HWND, key: VIRTUAL_KEY, ctrl: bool) -> Option<bool> {
-        let list = hwnd == self.list.hwnd;
+        let list = hwnd == self.list().hwnd;
         let texts = [self.preview.text.get(), self.preview.rich.get()];
         let text = !hwnd.is_invalid() && texts.contains(&hwnd);
         if !self.previewing() {
@@ -498,7 +498,7 @@ impl App {
             VK_C | VK_A if text && ctrl => Some(false),
             VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT if text => {
                 self.focus_list();
-                self.list
+                self.list()
                     .step(matches!(key, VK_DOWN | VK_RIGHT), load::supported);
                 Some(true)
             }
@@ -512,10 +512,10 @@ impl App {
             // Among icons up and down change the row, but the next file is always
             // to the right, also behind the end of a row.
             VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT
-                if !self.list.on_board()
-                    && (self.list.zoom() == 0 || matches!(key, VK_LEFT | VK_RIGHT)) =>
+                if !self.list().on_board()
+                    && (self.list().zoom() == 0 || matches!(key, VK_LEFT | VK_RIGHT)) =>
             {
-                self.list
+                self.list()
                     .step(matches!(key, VK_DOWN | VK_RIGHT), load::supported);
                 Some(true)
             }

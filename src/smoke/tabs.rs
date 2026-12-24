@@ -17,20 +17,20 @@ fn window() -> Result<()> {
     let hwnd = create(&large)?;
     let a = app().unwrap();
     a.restore_tabs(&large, false);
-    let at = |path: &str| pump_until(path, || a.list.path() == path);
+    let at = |path: &str| pump_until(path, || a.list().path() == path);
     at(&large);
-    let names = a.list.names();
-    a.list.pick(&[&names[2000], &names[2001]]);
+    let names = a.list().names();
+    a.list().pick(&[&names[2000], &names[2001]]);
     unsafe {
-        SendMessageW(a.list.hwnd, LVM_ENSUREVISIBLE, Some(WPARAM(2000)), None);
+        SendMessageW(a.list().hwnd, LVM_ENSUREVISIBLE, Some(WPARAM(2000)), None);
     }
-    let top = || unsafe { SendMessageW(a.list.hwnd, LVM_GETTOPINDEX, None, None) }.0;
-    let (before, chosen) = (top(), a.list.selected());
+    let top = || unsafe { SendMessageW(a.list().hwnd, LVM_GETTOPINDEX, None, None) }.0;
+    let (before, chosen) = (top(), a.list().selected());
     assert!(before > 1000 && chosen.len() == 2);
 
     a.open_tab(&shop, true);
     at(&shop);
-    a.list.open(&format!(r"{shop}\pod"));
+    a.list().open(&format!(r"{shop}\pod"));
     at(&format!(r"{shop}\pod"));
     a.open_tab(&blog, true);
     at(&blog);
@@ -52,7 +52,7 @@ fn window() -> Result<()> {
     a.show_tab(0);
     at(&large);
     println!("INFO powrót do 5000 plików: {:.1?}", start.elapsed());
-    assert_eq!((top(), a.list.selected()), (before, chosen));
+    assert_eq!((top(), a.list().selected()), (before, chosen));
     println!("OK: karta pamięta miejsce i zaznaczenie");
     a.show_tab(1);
     at(&format!(r"{shop}\pod"));
@@ -62,7 +62,7 @@ fn window() -> Result<()> {
     at(&blog);
     a.action(BACK)?;
     wait(200);
-    assert_eq!(a.list.path(), blog);
+    assert_eq!(a.list().path(), blog);
     println!("OK: każda karta ma własną historię");
 
     // The middle button leaves the current tab in front.
@@ -77,10 +77,10 @@ fn window() -> Result<()> {
     let mut row = RECT::default();
     unsafe {
         let area = Some(LPARAM(&mut row as *mut _ as isize));
-        SendMessageW(a.list.hwnd, LVM_GETITEMRECT, Some(WPARAM(0)), area);
+        SendMessageW(a.list().hwnd, LVM_GETITEMRECT, Some(WPARAM(0)), area);
     }
     let point = LPARAM(((row.top + 5) << 16 | (row.left + 30)) as isize);
-    click(a.list.hwnd, WM_MBUTTONUP, point);
+    click(a.list().hwnd, WM_MBUTTONUP, point);
     assert_eq!(a.tab_paths()[3], format!(r"{blog}\pod"));
     assert_eq!(a.current_tab(), 2);
     println!("OK: środkowy przycisk otwiera kartę w tle");

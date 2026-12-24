@@ -165,7 +165,7 @@ impl App {
         if let Some(path) = path {
             self.focus_list();
             self.close_jump();
-            self.list.open(&path);
+            self.list().open(&path);
         }
     }
     // Whether the key was used up, or nothing when it is for others.

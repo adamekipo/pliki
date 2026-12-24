@@ -22,11 +22,11 @@ fn pump_until(label: &str, mut ready: impl FnMut() -> bool) {
 }
 
 fn count(app: &App) -> usize {
-    app.list.count()
+    app.list().count()
 }
 
 fn selected(app: &App) -> String {
-    app.list
+    app.list()
         .selected()
         .first()
         .map_or(String::new(), |(p, _)| p.clone())
@@ -38,6 +38,7 @@ fn wait(time: u64) {
 }
 
 mod dragging;
+mod panes;
 mod preview;
 
 fn finish(hwnd: HWND) {
@@ -103,23 +104,25 @@ fn navigation() -> Result<()> {
         println!("OK: dodanie i usunięcie własnego ulubionego");
         a.action(TILES)?;
         a.action(MORE)?;
-        assert_eq!(a.list.zoom(), 128);
+        assert_eq!(a.list().zoom(), 128);
         a.action(DETAILS)?;
-        assert_eq!(a.list.zoom(), 0);
-        assert!(!a.list.has_length_column(), "bez plików multimedialnych");
+        assert_eq!(a.list().zoom(), 0);
+        assert!(!a.list().has_length_column(), "bez plików multimedialnych");
         let media = std::path::Path::new(&root).join("Nagrania");
         std::fs::create_dir(&media).unwrap();
         std::fs::write(media.join("test.MP3"), "").unwrap();
         let media = media.display().to_string();
-        a.list.open(&media);
-        pump_until("length column", || at(&media) && a.list.has_length_column());
-        a.list.open(&root);
+        a.list().open(&media);
+        pump_until("length column", || {
+            at(&media) && a.list().has_length_column()
+        });
+        a.list().open(&root);
         pump_until("root again", || at(&root) && count(&a) >= 5);
         println!("OK: miniatury i szczegóły");
-        assert!(a.list.names().contains(&"Zażółć plik.txt".to_string()));
+        assert!(a.list().names().contains(&"Zażółć plik.txt".to_string()));
         // Another program adds and removes a file while the folder is open.
         let outside = std::path::Path::new(&root).join("Z zewnątrz.txt");
-        let has = || a.list.names().contains(&"Z zewnątrz.txt".to_string());
+        let has = || a.list().names().contains(&"Z zewnątrz.txt".to_string());
         wait(300);
         std::fs::write(&outside, "x").unwrap();
         let start = Instant::now();
@@ -127,7 +130,7 @@ fn navigation() -> Result<()> {
         println!("OK: nowy plik z innego programu po {:?}", start.elapsed());
         std::fs::remove_file(&outside).unwrap();
         pump_until("outside removal", || !has());
-        a.list.open(&empty);
+        a.list().open(&empty);
         pump_until("empty", || at(&empty) && count(&a) == 0);
         assert_eq!(a.sidebar.selected().as_deref(), Some(empty.as_str()));
         assert!(a.sidebar.expanded(&root));
@@ -160,8 +163,8 @@ fn navigation() -> Result<()> {
         println!("OK: drzewo i menu dla tła i zaznaczenia");
         for i in 1..=3 {
             let start = Instant::now();
-            a.list.open(&large);
-            pump_until("first item", || at(&large) && !a.list.names().is_empty());
+            a.list().open(&large);
+            pump_until("first item", || at(&large) && !a.list().names().is_empty());
             println!("{i}: pierwsza nazwa w widoku {:?}", start.elapsed());
             pump_until("5000", || count(&a) == 5000);
             unsafe {
@@ -170,62 +173,62 @@ fn navigation() -> Result<()> {
             }
             pump_until("return", || at(&root) && selected(&a) == large);
         }
-        a.list.open(&large);
+        a.list().open(&large);
         pump_until("enter large", || at(&large) && count(&a) == 5000);
         // Painting calculates the places, clicking asks the control.
         for zoom in [0, 48, 96, 128, 256] {
-            a.list.set_zoom(zoom);
+            a.list().set_zoom(zoom);
             for step in [0, 333, 40_000, 9_000_000, -9_000_000] {
                 unsafe {
-                    SendMessageW(a.list.hwnd, LVM_SCROLL, None, Some(LPARAM(step)));
+                    SendMessageW(a.list().hwnd, LVM_SCROLL, None, Some(LPARAM(step)));
                 }
-                assert!(a.list.agrees(), "wielkość {zoom}, przewinięcie {step}");
+                assert!(a.list().agrees(), "wielkość {zoom}, przewinięcie {step}");
             }
         }
         println!("OK: wyliczone miejsca zgadzają się z kontrolką");
         // A frame over the first six tiles, then over rows and past the edge.
         let say = |msg: u32, held: usize, x: i32, y: i32| unsafe {
             let at = LPARAM((y << 16 | x & 0xffff) as isize);
-            SendMessageW(a.list.hwnd, msg, Some(WPARAM(held)), Some(at));
+            SendMessageW(a.list().hwnd, msg, Some(WPARAM(held)), Some(at));
         };
-        a.list.set_zoom(96);
-        let (one, two) = (a.list.place(0), a.list.place(1));
+        a.list().set_zoom(96);
+        let (one, two) = (a.list().place(0), a.list().place(1));
         let below = a
-            .list
-            .place((0..).find(|i| a.list.place(*i).top > one.top).unwrap());
+            .list()
+            .place((0..).find(|i| a.list().place(*i).top > one.top).unwrap());
         say(list::BEGIN, 0, one.left - 2, one.top + 1);
         say(WM_MOUSEMOVE, 1, two.right, below.top + 5);
         let names = |wanted: &[usize]| {
-            let all = a.list.names();
+            let all = a.list().names();
             let wanted: Vec<_> = wanted.iter().map(|i| all[*i].clone()).collect();
-            let chosen: Vec<_> = (a.list.selected().iter())
+            let chosen: Vec<_> = (a.list().selected().iter())
                 .map(|(p, _)| places::label(p).to_string())
                 .collect();
             assert_eq!(chosen, wanted);
         };
         let line = ((below.top - one.top) > 0)
-            .then(|| (0..).position(|i| a.list.place(i).top > one.top).unwrap());
+            .then(|| (0..).position(|i| a.list().place(i).top > one.top).unwrap());
         let line = line.unwrap();
         names(&[0, 1, line, line + 1]);
         say(WM_MOUSEMOVE, 1, one.right, one.bottom);
         names(&[0]);
         say(WM_LBUTTONUP, 0, 0, 0);
-        a.list.set_zoom(0);
-        let row = |i: i32| a.list.place(i);
+        a.list().set_zoom(0);
+        let row = |i: i32| a.list().place(i);
         say(list::BEGIN, 0, 300, row(2).top + 3);
         say(WM_MOUSEMOVE, 1, 340, row(4).top + 3);
         names(&[2, 3, 4]);
         say(WM_MOUSEMOVE, 1, 340, 5000);
-        let before = a.list.selected().len();
+        let before = a.list().selected().len();
         for _ in 0..5 {
             say(WM_TIMER, list::FRAME_TIMER, 0, 0);
         }
-        assert!(a.list.selected().len() > before, "ramka przewija listę");
+        assert!(a.list().selected().len() > before, "ramka przewija listę");
         say(WM_LBUTTONUP, 0, 0, 0);
         println!("OK: zaznaczanie własną ramką w kafelkach i na liście");
         a.action(UP)?;
         pump_until("back", || at(&root));
-        a.list.open(&empty);
+        a.list().open(&empty);
         let start = Instant::now();
         pump_until("late results", || {
             start.elapsed() > Duration::from_millis(750)
@@ -246,7 +249,9 @@ fn navigation() -> Result<()> {
         }
         a.sidebar.mark(RECENT);
         a.open_selected();
-        pump_until("ostatnie", || at(RECENT) && a.list.targets().contains(&doc));
+        pump_until("ostatnie", || {
+            at(RECENT) && a.list().targets().contains(&doc)
+        });
         pump_until("saved visit", || {
             places::recent().iter().any(|r| r.path == empty && r.folder)
         });
@@ -331,7 +336,7 @@ fn check_right_click(parent: HWND, expected: i32) -> Result<()> {
 
 fn check_menu(a: &App, count: i32) -> Result<()> {
     use std::sync::atomic::Ordering;
-    let view = a.list.hwnd;
+    let view = a.list().hwnd;
     menu::OPENED.store(-1, Ordering::Relaxed);
     unsafe {
         SendMessageW(
@@ -377,10 +382,10 @@ fn speed() -> Result<()> {
     for path in [&root, &empty, &project, &large] {
         let (mut call, mut total, mut block) = (vec![], vec![], vec![]);
         for _ in 0..7 {
-            a.list.open(if path == &root { &empty } else { &root });
+            a.list().open(if path == &root { &empty } else { &root });
             settle(150);
             let t = Instant::now();
-            a.list.open(path);
+            a.list().open(path);
             call.push(ms(t));
             // The longest single message is the longest freeze.
             let mut worst = 0f64;
@@ -417,7 +422,7 @@ fn speed() -> Result<()> {
             .collect();
         println!("  {name:22} {:.2?} ms (mediana, max)", median(v));
     };
-    a.list.open(&project);
+    a.list().open(&project);
     settle(900);
     bench("zapis historii", &|| a.recorder.later(&project));
     bench("address", &|| a.address());
@@ -434,9 +439,9 @@ fn speed() -> Result<()> {
         }
     });
     bench("rysowanie listy", &|| {
-        a.list.repaint();
+        a.list().repaint();
         unsafe {
-            let _ = UpdateWindow(a.list.hwnd);
+            let _ = UpdateWindow(a.list().hwnd);
         }
     });
     bench("layout", &|| a.layout());
@@ -468,39 +473,39 @@ fn speed() -> Result<()> {
     bench("odczyt Ostatnich (watek)", &|| {
         places::recent();
     });
-    a.list.open(&large);
+    a.list().open(&large);
     settle(900);
     let down = |step: isize| unsafe {
-        SendMessageW(a.list.hwnd, LVM_SCROLL, None, Some(LPARAM(step)));
-        let _ = UpdateWindow(a.list.hwnd);
+        SendMessageW(a.list().hwnd, LVM_SCROLL, None, Some(LPARAM(step)));
+        let _ = UpdateWindow(a.list().hwnd);
     };
     for zoom in [0, 96, 256] {
-        a.list.set_zoom(zoom);
+        a.list().set_zoom(zoom);
         settle(400);
         bench(&format!("obraz, wielkość {zoom}"), &|| {
-            redraw(a.list.hwnd)
+            redraw(a.list().hwnd)
         });
         bench(&format!("przewijanie, {zoom}"), &|| down(300));
     }
-    a.list.set_zoom(0);
-    a.list.pick(&["plik-0004.txt"]);
+    a.list().set_zoom(0);
+    a.list().pick(&["plik-0004.txt"]);
     settle(200);
     let row = Cell::new(3);
     bench("strzałka w dół", &|| unsafe {
         row.set(row.get() + 1);
         let key = Some(WPARAM(VK_DOWN.0 as usize));
-        SendMessageW(a.list.hwnd, WM_KEYDOWN, key, Some(LPARAM(1)));
-        let _ = UpdateWindow(a.list.hwnd);
+        SendMessageW(a.list().hwnd, WM_KEYDOWN, key, Some(LPARAM(1)));
+        let _ = UpdateWindow(a.list().hwnd);
     });
-    bench("F2: pole gotowe", &|| a.list.rename());
+    bench("F2: pole gotowe", &|| a.list().rename());
     bench("litera w polu", &|| unsafe {
         let letter = Some(WPARAM('x' as usize));
-        SendMessageW(a.list.hwnd, WM_CHAR, letter, Some(LPARAM(1)));
+        SendMessageW(a.list().hwnd, WM_CHAR, letter, Some(LPARAM(1)));
     });
-    let new = a.list.edited().unwrap();
+    let new = a.list().edited().unwrap();
     let t = Instant::now();
-    a.list.end_edit(true);
-    while !a.list.names().contains(&new) {
+    a.list().end_edit(true);
+    while !a.list().names().contains(&new) {
         let mut msg = MSG::default();
         if unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
             dispatch(&msg);
@@ -542,12 +547,12 @@ fn visible() -> Result<()> {
     };
     for path in dirs.split('|') {
         for round in 1..=3 {
-            a.list.open(PC);
+            a.list().open(PC);
             let t = Instant::now();
             pump_until("pause", || t.elapsed() > Duration::from_millis(400));
             let (mut last, mut changes) = (pixels(), Vec::new());
             let t = Instant::now();
-            a.list.open(path);
+            a.list().open(path);
             let mut worst = Duration::ZERO;
             while t.elapsed() < Duration::from_millis(1200) {
                 let mut msg = MSG::default();
@@ -674,7 +679,7 @@ fn operations_inside() -> Result<()> {
     let to_text = to.display().to_string();
     let hwnd = create(&from_text)?;
     let a = app().unwrap();
-    pump_until("from", || a.list.path() == from_text && count(&a) == 4);
+    pump_until("from", || a.list().path() == from_text && count(&a) == 4);
     let press = |key, ctrl, shift| {
         // Files show up a moment before the operation ends.
         let t = Instant::now();
@@ -684,28 +689,28 @@ fn operations_inside() -> Result<()> {
         }
         assert!(menu::shortcut(&a, key, ctrl, shift, false));
     };
-    let names = || a.list.names();
+    let names = || a.list().names();
 
-    a.list.pick(&["b.txt"]);
+    a.list().pick(&["b.txt"]);
     menu::rename(hwnd, &selected(&a), "nowa nazwa.txt")?;
-    a.list.want("nowa nazwa.txt", false);
+    a.list().want("nowa nazwa.txt", false);
     pump_until("renamed", || selected(&a).ends_with("nowa nazwa.txt"));
     assert_eq!(fs::read(from.join("nowa nazwa.txt")).unwrap(), b"b.txt");
     assert!(!from.join("b.txt").exists());
     println!("OK: zmiana nazwy i zaznaczenie po niej");
 
     // The same rename through the editor of the control.
-    a.list.pick(&["nowa nazwa.txt"]);
+    a.list().pick(&["nowa nazwa.txt"]);
     let start = Instant::now();
     press(VK_F2, false, false);
     println!("   pole z nazwą po F2 {:?}", start.elapsed());
     unsafe {
-        let edit = a.list.hwnd;
-        assert_eq!(a.list.edited().unwrap(), "nowa nazwa.txt");
+        let edit = a.list().hwnd;
+        assert_eq!(a.list().edited().unwrap(), "nowa nazwa.txt");
         wait(100);
         // Only the name is selected, so typing keeps the extension.
         SendMessageW(edit, WM_CHAR, Some(WPARAM('b' as usize)), Some(LPARAM(1)));
-        assert_eq!(a.list.edited().unwrap(), "b.txt");
+        assert_eq!(a.list().edited().unwrap(), "b.txt");
         PostMessageW(
             Some(edit),
             WM_KEYDOWN,
@@ -723,14 +728,14 @@ fn operations_inside() -> Result<()> {
         &from.join("nowa nazwa.txt").display().to_string(),
         "b.txt",
     )?;
-    a.list.refresh();
+    a.list().refresh();
     println!("OK: Ctrl+Z cofa zmianę nazwy");
-    a.list.pick(&["a.txt"]);
+    a.list().pick(&["a.txt"]);
     wait(200);
-    a.list.pick(&["a.txt"]);
+    a.list().pick(&["a.txt"]);
     press(VK_F2, false, false);
     unsafe {
-        let edit = a.list.hwnd;
+        let edit = a.list().hwnd;
         SendMessageW(edit, WM_CHAR, Some(WPARAM('x' as usize)), Some(LPARAM(1)));
         PostMessageW(
             Some(edit),
@@ -744,18 +749,18 @@ fn operations_inside() -> Result<()> {
     println!("OK: zmiana nazwy w miejscu (F2, Enter, Escape)");
 
     // The field keeps to itself, away from the shortcuts of the list.
-    a.list.pick(&["a.txt"]);
+    a.list().pick(&["a.txt"]);
     press(VK_F2, false, false);
-    let tap = |key, ctrl, shift| assert_eq!(a.list.edit_key(key, ctrl, false, shift), Some(true));
+    let tap = |key, ctrl, shift| assert_eq!(a.list().edit_key(key, ctrl, false, shift), Some(true));
     let say = |letters: &str| {
         for unit in letters.encode_utf16() {
             unsafe {
                 let unit = Some(WPARAM(unit as usize));
-                SendMessageW(a.list.hwnd, WM_CHAR, unit, Some(LPARAM(1)));
+                SendMessageW(a.list().hwnd, WM_CHAR, unit, Some(LPARAM(1)));
             }
         }
     };
-    let name = |wanted: &str| assert_eq!(a.list.edited().as_deref(), Some(wanted));
+    let name = |wanted: &str| assert_eq!(a.list().edited().as_deref(), Some(wanted));
     tap(VK_HOME, false, false);
     say("Łąka: 😀");
     name("Łąka 😀a.txt");
@@ -772,11 +777,11 @@ fn operations_inside() -> Result<()> {
     tap(VK_A, true, false);
     tap(VK_DELETE, false, false);
     name("");
-    assert_eq!(a.list.edit_key(VK_A, true, true, false), Some(false));
+    assert_eq!(a.list().edit_key(VK_A, true, true, false), Some(false));
     unsafe {
         // Up would choose another file.
         SendMessageW(
-            a.list.hwnd,
+            a.list().hwnd,
             WM_KEYDOWN,
             Some(WPARAM(VK_DOWN.0 as usize)),
             None,
@@ -786,19 +791,19 @@ fn operations_inside() -> Result<()> {
     // Nothing to change without a name, and a click elsewhere ends it.
     unsafe {
         let corner = Some(LPARAM(0x7000_0000 | 5));
-        SendMessageW(a.list.hwnd, WM_MBUTTONDOWN, None, corner);
+        SendMessageW(a.list().hwnd, WM_MBUTTONDOWN, None, corner);
     }
-    assert!(!a.list.editing());
+    assert!(!a.list().editing());
     wait(100);
     assert!(from.join("a.txt").exists());
     println!("OK: własne pole: pisanie, zaznaczanie, schowek, cofanie, klik obok");
 
     let start = Instant::now();
-    a.list.select_all();
+    a.list().select_all();
     press(VK_C, true, false);
     println!("   kopiowanie 4 do schowka {:?}", start.elapsed());
-    a.list.open(&to_text);
-    pump_until("to", || a.list.path() == to_text && count(&a) == 0);
+    a.list().open(&to_text);
+    pump_until("to", || a.list().path() == to_text && count(&a) == 0);
     press(VK_V, true, false);
     pump_until("pasted", || count(&a) == 4);
     assert_eq!(fs::read_dir(&from).unwrap().count(), 4);
@@ -821,14 +826,14 @@ fn operations_inside() -> Result<()> {
     });
     println!("OK: trwałe usunięcie jednego pliku");
 
-    a.list.open(&from_text);
+    a.list().open(&from_text);
     pump_until("from again", || {
-        a.list.path() == from_text && count(&a) == 4
+        a.list().path() == from_text && count(&a) == 4
     });
-    a.list.pick(&["a.txt"]);
+    a.list().pick(&["a.txt"]);
     press(VK_X, true, false);
-    a.list.open(&to_text);
-    pump_until("to again", || a.list.path() == to_text);
+    a.list().open(&to_text);
+    pump_until("to again", || a.list().path() == to_text);
     press(VK_V, true, false);
     pump_until("moved", || count(&a) == 4 && !from.join("a.txt").exists());
     println!("OK: Ctrl+X i Ctrl+V");
@@ -837,14 +842,14 @@ fn operations_inside() -> Result<()> {
         count(&a) == 3 && from.join("a.txt").exists()
     });
     fs::rename(from.join("a.txt"), to.join("a.txt")).unwrap();
-    a.list.refresh();
+    a.list().refresh();
     println!("OK: Ctrl+Z cofa przenoszenie");
 
     press(VK_N, true, true);
     pump_until("new folder", || {
-        selected(&a).ends_with("Nowy folder") && a.list.editing()
+        selected(&a).ends_with("Nowy folder") && a.list().editing()
     });
-    a.list.end_edit(false);
+    a.list().end_edit(false);
     println!("OK: nowy folder z edycją nazwy");
 
     // Dropping uses the Shell target of the folder, as a real drag does.
@@ -864,14 +869,14 @@ fn operations_inside() -> Result<()> {
     println!("OK: upuszczenie na folder");
     undo_cases(&a, &base)?;
 
-    a.list.open(&from_text);
-    pump_until("before leaving", || a.list.path() == from_text);
+    a.list().open(&from_text);
+    pump_until("before leaving", || a.list().path() == from_text);
 
     // The folder on screen disappears together with its content.
     menu::remove(&a, std::slice::from_ref(&from_text), true, false)?;
-    a.list.refresh();
+    a.list().refresh();
     pump_until("nearest folder", || {
-        a.list.path() == base.display().to_string()
+        a.list().path() == base.display().to_string()
     });
     println!("OK: wyjście z usuniętego folderu");
 
@@ -1248,11 +1253,11 @@ fn sticky() -> Result<()> {
         let _ = SetWindowPos(hwnd, None, 0, 0, 1000, 900, SWP_NOMOVE | SWP_NOZORDER);
     }
     pump_until("głęboki folder", || {
-        a.list.path() == deep && count(&a) == 60 && a.sidebar.expanded(&deep)
+        a.list().path() == deep && count(&a) == 60 && a.sidebar.expanded(&deep)
     });
     let last = format!(r"{deep}\Folder 59");
-    a.list.open(&last);
-    pump_until("ostatni podfolder", || a.list.path() == last);
+    a.list().open(&last);
+    pump_until("ostatni podfolder", || a.list().path() == last);
     // Folders beside the open one and beside its parents are there as well.
     let beside = format!(r"{}\Inny 07", chain[1]);
     pump_until("sąsiednie foldery", || a.sidebar.has(&beside));
@@ -1287,15 +1292,15 @@ fn sticky() -> Result<()> {
         };
     };
     click(&chain[1]);
-    pump_until("rodzic", || a.list.path() == chain[1]);
+    pump_until("rodzic", || a.list().path() == chain[1]);
     wait(300);
     assert_eq!(a.sidebar.selected().as_deref(), Some(chain[1].as_str()));
     assert!(clear());
     println!("OK: jeden klik otwiera folder nadrzędny");
 
     // The keyboard never leaves the chosen folder under the pinned rows.
-    a.list.open(&last);
-    pump_until("znów ostatni", || a.list.path() == last);
+    a.list().open(&last);
+    pump_until("znów ostatni", || a.list().path() == last);
     wait(200);
     let tree = a.sidebar.hwnd;
     for _ in 0..70 {
@@ -1364,9 +1369,9 @@ fn recents() -> Result<()> {
     places::toggle(&dirs[0]).unwrap();
     let hwnd = create(RECENT)?;
     let a = app().unwrap();
-    pump_until("ostatnie", || a.list.path() == RECENT && count(&a) == 52);
-    let list = a.list.hwnd;
-    let targets = a.list.targets();
+    pump_until("ostatnie", || a.list().path() == RECENT && count(&a) == 52);
+    let list = a.list().hwnd;
+    let targets = a.list().targets();
     // The favourite, then the most used.
     assert_eq!(targets[0], dirs[0]);
     assert_eq!((&targets[1], &targets[11]), (&dirs[13], &dirs[3]));
@@ -1377,13 +1382,13 @@ fn recents() -> Result<()> {
         SendMessageW(list, msg, Some(WPARAM(w)), Some(LPARAM(l)))
     };
     let middle = |r: RECT| ((r.top + r.bottom) / 2) as isize * 65536 + r.left as isize + 20;
-    let on = |i: i32| middle(a.list.board_rect(i));
+    let on = |i: i32| middle(a.list().board_rect(i));
     let click = |i: i32, keys: u32| {
         say(WM_LBUTTONDOWN, keys as usize, on(i));
         say(WM_LBUTTONUP, keys as usize, on(i));
     };
     let chosen = || {
-        a.list
+        a.list()
             .selected()
             .into_iter()
             .map(|(p, _)| p)
@@ -1400,12 +1405,12 @@ fn recents() -> Result<()> {
     let key = |k: VIRTUAL_KEY| say(WM_KEYDOWN, k.0 as usize, 0);
     key(VK_END);
     assert_eq!(chosen(), [targets[51].clone()]);
-    let (offset, height, page) = a.list.board_state();
+    let (offset, height, page) = a.list().board_state();
     assert!(height > page && offset > 0);
-    let last = a.list.board_rect(51);
+    let last = a.list().board_rect(51);
     assert!(last.top >= 0 && last.bottom <= page);
     assert_eq!(
-        a.list.hit(POINT {
+        a.list().hit(POINT {
             x: last.left + 9,
             y: last.top + 5
         }),
@@ -1413,7 +1418,7 @@ fn recents() -> Result<()> {
     );
     key(VK_HOME);
     assert_eq!(
-        (chosen(), a.list.board_state().0),
+        (chosen(), a.list().board_state().0),
         (vec![targets[0].clone()], 0)
     );
     key(VK_RIGHT);
@@ -1422,20 +1427,28 @@ fn recents() -> Result<()> {
     assert_eq!(chosen(), [targets[12].clone()]);
     println!("OK: mysz, Ctrl, Shift, klawisze i przewijanie");
 
-    a.list.select_all();
+    a.list().select_all();
     assert_eq!(chosen().len(), 52);
-    say(WM_LBUTTONDOWN, 0, middle(a.list.board_heading(0).unwrap()));
+    say(
+        WM_LBUTTONDOWN,
+        0,
+        middle(a.list().board_heading(0).unwrap()),
+    );
     assert_eq!(chosen(), targets[12..]);
-    a.list.select_all();
+    a.list().select_all();
     assert_eq!(chosen().len(), 40);
     key(VK_HOME);
-    say(WM_LBUTTONDOWN, 0, middle(a.list.board_heading(0).unwrap()));
+    say(
+        WM_LBUTTONDOWN,
+        0,
+        middle(a.list().board_heading(0).unwrap()),
+    );
     println!("OK: zwijanie grupy");
 
     // A frame from beside the name of one file to another one.
     say(WM_VSCROLL, SB_BOTTOM.0 as usize, 0);
     let spot = |i: i32, x: i32| {
-        let r = a.list.board_rect(i);
+        let r = a.list().board_rect(i);
         (((r.top + r.bottom) / 2) as isize) << 16 | (r.left + x) as isize
     };
     say(WM_LBUTTONDOWN, 1, spot(45, 400));
@@ -1448,15 +1461,15 @@ fn recents() -> Result<()> {
     say(WM_MOUSEMOVE, 0, spot(50, 500));
     assert_eq!(chosen(), targets[45..48]);
     // Resting above the window scrolls the page and extends the frame.
-    let before = a.list.board_state().0;
+    let before = a.list().board_state().0;
     say(WM_LBUTTONDOWN, 1, spot(49, 400));
     say(WM_MOUSEMOVE, 1, (-50isize) << 16 | 500);
     // Sent directly, since the real pointer would end the frame.
-    unsafe { KillTimer(Some(a.list.hwnd), list::FRAME_TIMER)? };
+    unsafe { KillTimer(Some(a.list().hwnd), list::FRAME_TIMER)? };
     for _ in 0..200 {
         say(WM_TIMER, list::FRAME_TIMER, 0);
     }
-    assert_eq!(a.list.board_state().0, 0);
+    assert_eq!(a.list().board_state().0, 0);
     assert!(before > 0 && chosen().len() > 38, "{}", chosen().len());
     say(WM_LBUTTONUP, 0, 0);
     // Pressing the name itself does not start a frame.
@@ -1466,14 +1479,14 @@ fn recents() -> Result<()> {
     println!("OK: zaznaczanie ramką i przewijanie nią");
 
     let count_rows = count(&a);
-    a.list.refresh();
+    a.list().refresh();
     wait(300);
-    assert_eq!((count(&a), a.list.path().as_str()), (count_rows, RECENT));
+    assert_eq!((count(&a), a.list().path().as_str()), (count_rows, RECENT));
     say(WM_LBUTTONDOWN, 0, on(1));
     say(WM_LBUTTONUP, 0, on(1));
     say(WM_LBUTTONDBLCLK, 0, on(1));
-    pump_until("wejście", || a.list.path() == dirs[13]);
-    a.list.open(&text_of(root.join("5000 plikow")));
+    pump_until("wejście", || a.list().path() == dirs[13]);
+    a.list().open(&text_of(root.join("5000 plikow")));
     pump_until("5000", || count(&a) == 5000);
     let bar = || unsafe {
         let mut info = SCROLLINFO {
@@ -1491,11 +1504,11 @@ fn recents() -> Result<()> {
     assert!((rows * 26 - bottom).abs() < 80, "{rows} {bottom}");
     a.action(BACK)?;
     a.action(BACK)?;
-    pump_until("powrót", || a.list.path() == RECENT && count(&a) == 52);
+    pump_until("powrót", || a.list().path() == RECENT && count(&a) == 52);
     println!("OK: wejście do folderu i powrót");
     let start = Instant::now();
     for _ in 0..50 {
-        a.list.repaint();
+        a.list().repaint();
         unsafe {
             let _ = UpdateWindow(list);
         }
@@ -1910,20 +1923,20 @@ fn thumbnails() -> Result<()> {
     }
     let hwnd = create(path)?;
     let a = app().unwrap();
-    pump_until("folder", || a.list.path() == path);
+    pump_until("folder", || a.list().path() == path);
     let start = Instant::now();
     a.action(TILES)?;
     println!("przełączenie widoku {:?}", start.elapsed());
-    pump_until("pictures", || a.list.idle());
+    pump_until("pictures", || a.list().idle());
     println!(
         "miniatury widocznych plików po {:?}, błędów {}",
         start.elapsed(),
-        a.list.missing()
+        a.list().missing()
     );
     let start = Instant::now();
-    a.list.repaint();
+    a.list().repaint();
     unsafe {
-        let _ = UpdateWindow(a.list.hwnd);
+        let _ = UpdateWindow(a.list().hwnd);
     }
     println!("ponowne rysowanie miniatur {:?}", start.elapsed());
     std::mem::drop(a);

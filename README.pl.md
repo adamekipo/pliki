@@ -47,6 +47,7 @@ U Ciebie czasy będą inne. Zależą od dysku, liczby plików i programu antywir
 | W Eksploratorze Windows 10 | W Plikach |
 |---|---|
 | Brak kart | Karty. Po ponownym uruchomieniu wracają na miejsce |
+| Jeden folder w oknie | Do czterech: dwie lub trzy kolumny albo cztery kafle. Pliki można między nimi przeciągać |
 | Do folderu prowadzi drzewo, przypięty skrót albo pełna ścieżka | Ctrl+P, kilka liter nazwy, Enter |
 | Okienko podglądu zależy od zainstalowanych programów | Spacja pokazuje zdjęcia, filmy, PDF, Markdown i tekst w dużym oknie. Strzałki przechodzą do następnego pliku |
 | Szukanie przegląda też wszystkie podfoldery | Ctrl+F zawęża otwarty folder w trakcie pisania |
@@ -56,6 +57,8 @@ U Ciebie czasy będą inne. Zależą od dysku, liczby plików i programu antywir
 | Konsola w folderze wymaga kilku kliknięć | Jeden przycisk otwiera PowerShell, drugi Claude Code |
 
 Kopiowanie, wycinanie, wklejanie, przeciąganie, zmiana nazwy pod F2, cofanie pod Ctrl+Z, Kosz, ostatnie pliki i częste foldery działają tak, jak znasz to z Windows. Pliki możesz też upuścić na kartę albo na folder w drzewie.
+
+![Cztery foldery w jednym oknie](docs/obrazy/panele.png)
 
 ![Zdjęcie, film, Markdown i PDF otwarte spacją](docs/obrazy/podglady.png)
 

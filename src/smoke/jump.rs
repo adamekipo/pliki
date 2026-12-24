@@ -18,7 +18,7 @@ fn inside() -> Result<()> {
     }
     let hwnd = create(&root)?;
     let a = app().unwrap();
-    pump_until("folder", || a.list.path() == root);
+    pump_until("folder", || a.list().path() == root);
     let press = |key: VIRTUAL_KEY| {
         a.keyboard(&MSG {
             hwnd: a.jump.edit.get(),
@@ -45,7 +45,7 @@ fn inside() -> Result<()> {
     type_in("zolw mat");
     pump_until("folder w folderze", || a.jump_rows() == [deep.clone()]);
     assert!(press(VK_RETURN));
-    pump_until("otwarty", || a.list.path() == deep);
+    pump_until("otwarty", || a.list().path() == deep);
     assert!(!open());
     println!("OK: Enter otwiera");
     a.show_jump();
@@ -53,7 +53,7 @@ fn inside() -> Result<()> {
     pump_until("brak", || a.jump_rows().is_empty());
     assert!(press(VK_ESCAPE));
     assert!(!open());
-    assert_eq!(a.list.path(), deep);
+    assert_eq!(a.list().path(), deep);
     println!("OK: Escape zamyka bez zmiany folderu");
     std::mem::drop(a);
     finish(hwnd);

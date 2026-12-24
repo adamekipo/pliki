@@ -55,6 +55,7 @@ Your times will differ with the drive, the number of files and the antivirus pro
 | In Windows Explorer on Windows 10 | In Pliki |
 |---|---|
 | No tabs | Tabs. They come back after a restart |
+| One folder in a window | Up to four: two or three columns, or four tiles. Drag files from one to another |
 | You reach a folder through the tree, a pinned shortcut or its full path | Ctrl+P, a few letters of the name, Enter |
 | The preview pane depends on the programs you have installed | Space shows photos, videos, PDF, Markdown and text in a large window. Arrows go to the next file |
 | Search also goes through all subfolders | Ctrl+F narrows the open folder while you type |
@@ -64,6 +65,8 @@ Your times will differ with the drive, the number of files and the antivirus pro
 | A console in the folder takes a few clicks | One button opens PowerShell there, another one Claude Code |
 
 Copy, cut, paste, drag and drop, rename with F2, undo with Ctrl+Z, the Recycle Bin, recent files and frequent folders work the way you know them. You can also drop files on a tab or on a folder in the tree.
+
+![Four folders in one window](docs/obrazy/panele.png)
 
 ![A photo, a video, a Markdown file and a PDF opened with the space bar](docs/obrazy/podglady.png)
 

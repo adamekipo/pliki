@@ -175,7 +175,7 @@ fn paste(app: &App, dir: String) -> Result<()> {
     let hwnd = app.hwnd;
     let Some((paths, cut)) = jobs::clipboard(hwnd) else {
         shell::invoke(&shell::background(&dir, hwnd)?, s!("paste"), hwnd)?;
-        app.list.changed();
+        app.list().changed();
         return Ok(());
     };
     if !cut {
@@ -282,22 +282,23 @@ fn create(app: &App, dir: &str) -> Result<()> {
         lost: None,
     });
     app.sidebar.refresh(dir);
-    app.list.want(places::label(&path.to_string_lossy()), true);
+    app.list()
+        .want(places::label(&path.to_string_lossy()), true);
     Ok(())
 }
 
 // The chosen folders, or all of them, which then get sorted by size.
 fn weigh(app: &App, dir: String) {
-    let chosen = app.list.selected();
+    let chosen = app.list().selected();
     let (paths, sort) = if chosen.is_empty() {
-        (app.list.folders(), Some(dir))
+        (app.list().folders(), Some(dir))
     } else {
         let folders = chosen.into_iter().filter(|(_, folder)| *folder);
         (folders.map(|(path, _)| path).collect(), None)
     };
     if !paths.is_empty() {
         crate::sizes::start(app.hwnd, paths, sort);
-        app.list.repaint();
+        app.list().repaint();
     }
 }
 
@@ -323,7 +324,7 @@ fn archive(paths: &[String], add: bool) -> Result<()> {
 
 pub(crate) fn execute(app: &App, id: usize) -> Result<()> {
     let hwnd = app.hwnd;
-    let list = &app.list;
+    let list = &app.list();
     let dir = list.path();
     let real = Path::new(&dir).is_absolute();
     let paths: Vec<_> = list.selected().into_iter().map(|(p, _)| p).collect();
@@ -351,7 +352,7 @@ pub(crate) fn execute(app: &App, id: usize) -> Result<()> {
         }
         COPY => {
             verb(s!("copy"))?;
-            list.mark_cut(Vec::new());
+            app.mark_cut(&[]);
         }
         PROPERTIES if paths.len() > 1 => unsafe {
             SHMultiFileProperties(&shell::data(&paths)?, 0)?;
@@ -372,7 +373,7 @@ pub(crate) fn execute(app: &App, id: usize) -> Result<()> {
         _ if !real => {}
         CUT => {
             verb(s!("cut"))?;
-            list.mark_cut(paths);
+            app.mark_cut(&paths);
         }
         RENAME => list.rename(),
         RECYCLE | ERASE => remove(app, &paths, id == ERASE, true)?,
@@ -487,7 +488,7 @@ pub fn open(app: &App, lp: LPARAM) {
 
 fn menu_point(app: &App, lp: LPARAM) -> POINT {
     if lp.0 == -1 {
-        app.list.anchor()
+        app.list().anchor()
     } else {
         POINT {
             x: lp.0 as i16 as i32,
@@ -497,9 +498,9 @@ fn menu_point(app: &App, lp: LPARAM) -> POINT {
 }
 
 fn popup(app: &App, lp: LPARAM) -> Result<()> {
-    let dir = app.list.path();
+    let dir = app.list().path();
     let real = Path::new(&dir).is_absolute();
-    let chosen = app.list.selected();
+    let chosen = app.list().selected();
     #[cfg(test)]
     {
         OPENED.store(chosen.len() as i32, std::sync::atomic::Ordering::Relaxed);
@@ -534,10 +535,31 @@ fn popup(app: &App, lp: LPARAM) -> Result<()> {
         menu.line(HIDE, "Ukryj z Ostatnich")?;
     }
     let id = track(menu.0, point, app.hwnd);
-    if id != 0 && dir == app.list.path() {
+    if id != 0 && dir == app.list().path() {
         execute(app, id)?;
     }
     Ok(())
+}
+
+// The number of panes chosen in a menu, or zero.
+pub fn panes(hwnd: HWND, point: POINT, now: usize) -> usize {
+    let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
+        return 0;
+    };
+    let menu = Popup(menu);
+    let names = [
+        "Jedna kolumna\tCtrl+Shift+1",
+        "Dwie kolumny\tCtrl+Shift+2",
+        "Trzy kolumny\tCtrl+Shift+3",
+        "Cztery kafle\tCtrl+Shift+4",
+    ];
+    for (i, name) in names.iter().enumerate() {
+        let _ = menu.line(i + 1, name);
+    }
+    unsafe {
+        let _ = CheckMenuRadioItem(menu.0, 1, 4, now as u32, MF_BYCOMMAND.0);
+    }
+    track(menu.0, point, hwnd)
 }
 
 fn track(menu: HMENU, point: POINT, hwnd: HWND) -> usize {
@@ -584,7 +606,7 @@ fn system(app: &App, point: POINT, paths: &[String], dir: &str) -> Result<()> {
         let name = PSTR(verb.as_mut_ptr());
         let _ = context.GetCommandString(id - 1, GCS_VERBA, None, name, 64);
         if verb.starts_with(b"rename\0") {
-            app.list.rename();
+            app.list().rename();
             return Ok(());
         }
         // Done by us, these can be undone.
@@ -600,7 +622,7 @@ fn system(app: &App, point: POINT, paths: &[String], dir: &str) -> Result<()> {
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         })?;
-        app.list.changed();
+        app.list().changed();
         Ok(())
     }
 }

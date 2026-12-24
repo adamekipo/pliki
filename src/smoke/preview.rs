@@ -123,10 +123,10 @@ fn window() -> Result<()> {
     }
     let hwnd = create(&dir)?;
     let a = app().unwrap();
-    pump_until("folder", || a.list.path() == dir && count(&a) == 6);
+    pump_until("folder", || a.list().path() == dir && count(&a) == 6);
     let press = |key: VIRTUAL_KEY| {
         dispatch(&MSG {
-            hwnd: a.list.hwnd,
+            hwnd: a.list().hwnd,
             message: WM_KEYDOWN,
             wParam: WPARAM(key.0 as usize),
             ..Default::default()
@@ -173,13 +173,13 @@ fn window() -> Result<()> {
     press(VK_SPACE);
     assert_eq!(a.preview_state(), "zamknięty");
     println!("OK: spacja zamyka");
-    a.list.pick(&["6.bin"]);
+    a.list().pick(&["6.bin"]);
     press(VK_SPACE);
     assert_eq!(a.preview_state(), "zamknięty");
     println!("OK: inne rodzaje plików bez podglądu");
 
     // A played file can be removed at once.
-    a.list.pick(&["4.wav"]);
+    a.list().pick(&["4.wav"]);
     press(VK_SPACE);
     shows("4.wav: gra true, błąd false");
     a.close_preview();
@@ -187,8 +187,8 @@ fn window() -> Result<()> {
     println!("OK: plik wolny zaraz po zamknięciu");
     std::fs::write(format!(r"{dir}\7.md"), "# Żółw\n\n- **raz**\n").unwrap();
     pump_until("nowy plik", || {
-        a.list.pick(&["7.md"]);
-        let file = a.list.focused_file();
+        a.list().pick(&["7.md"]);
+        let file = a.list().focused_file();
         file.is_some_and(|(_, entry)| entry.name == "7.md")
     });
     press(VK_SPACE);
@@ -197,10 +197,10 @@ fn window() -> Result<()> {
     assert!(formatted().contains("raz") && !formatted().contains("**"));
     println!("OK: sformatowany Markdown");
     a.close_preview();
-    a.list.pick(&["1.txt"]);
+    a.list().pick(&["1.txt"]);
     a.show_preview();
-    a.list.open(&root);
-    pump_until("inny folder", || a.list.path() == root);
+    a.list().open(&root);
+    pump_until("inny folder", || a.list().path() == root);
     assert_eq!(a.preview_state(), "zamknięty");
     println!("OK: zmiana folderu zamyka podgląd");
     std::mem::drop(a);
@@ -225,10 +225,10 @@ fn films() -> Result<()> {
     }
     let hwnd = create(&dir)?;
     let a = app().unwrap();
-    pump_until("folder", || a.list.path() == dir && count(&a) == 5);
+    pump_until("folder", || a.list().path() == dir && count(&a) == 5);
     let press = |key: VIRTUAL_KEY| {
         dispatch(&MSG {
-            hwnd: a.list.hwnd,
+            hwnd: a.list().hwnd,
             message: WM_KEYDOWN,
             wParam: WPARAM(key.0 as usize),
             ..Default::default()
@@ -236,7 +236,7 @@ fn films() -> Result<()> {
     };
     let shows = |text: &str| pump_until(text, || a.preview_state() == text);
     // One column of icons, where every file ends its row.
-    a.list.set_zoom(96);
+    a.list().set_zoom(96);
     unsafe {
         let _ = SetWindowPos(hwnd, None, 0, 0, 1, 900, SWP_NOMOVE | SWP_NOZORDER);
     }
@@ -304,11 +304,11 @@ fn speed() -> Result<()> {
     }
     let hwnd = create(&dir)?;
     let a = app().unwrap();
-    pump_until("folder", || a.list.path() == dir);
+    pump_until("folder", || a.list().path() == dir);
     for name in &names {
         let mut times = Vec::new();
         for _ in 0..3 {
-            a.list.pick(&[name]);
+            a.list().pick(&[name]);
             let start = Instant::now();
             a.show_preview();
             let call = start.elapsed();
@@ -319,21 +319,21 @@ fn speed() -> Result<()> {
         }
         println!("INFO {name}: {times:.1?}");
     }
-    a.list.step(true, |_| true);
+    a.list().step(true, |_| true);
     a.show_preview();
     wait(900);
     let start = Instant::now();
-    a.list.step(true, |_| true);
+    a.list().step(true, |_| true);
     pump_until("następny", || a.preview_ready());
     println!("INFO strzałka do następnego: {:.1?}", start.elapsed());
     if let Some(name) = names.iter().find(|name| name.ends_with(".pdf")) {
         a.close_preview();
-        a.list.pick(&[name]);
+        a.list().pick(&[name]);
         a.show_preview();
         wait(900);
         for _ in 0..3 {
             let start = Instant::now();
-            a.preview_key(a.list.hwnd, VK_NEXT, false);
+            a.preview_key(a.list().hwnd, VK_NEXT, false);
             pump_until("strona", || a.preview_ready());
             println!("INFO następna strona PDF: {:.1?}", start.elapsed());
             wait(500);

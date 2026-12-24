@@ -4,7 +4,9 @@ use crate::{
     app, client,
     disk::{self, Entry, PC, RECENT, Sort},
     icons::{self, Shape},
-    menu, shell, sizes,
+    menu,
+    panes::Sorts,
+    shell, sizes,
     theme::{self, Fonts},
     work::{Found, Key, Need, Picture, Pool},
 };
@@ -35,11 +37,11 @@ use windows::{
     core::{HSTRING, PCWSTR, PWSTR, w},
 };
 
-pub const LOADED: u32 = WM_APP + 1;
-pub const FOUND: u32 = WM_APP + 2;
-pub const CHANGED: u32 = WM_APP + 4;
+const LOADED: u32 = WM_APP + 1;
+const FOUND: u32 = WM_APP + 2;
+const CHANGED: u32 = WM_APP + 4;
 pub const RENAMED: u32 = WM_APP + 5;
-pub const TIMER: usize = 1;
+const TIMER: usize = 0x4c54;
 const SUBCLASS: usize = 0x4552;
 const ROW: i32 = 26;
 // Folders kept in memory, limited by count and by the number of their files.
@@ -232,7 +234,11 @@ pub struct List {
     next: RefCell<Vec<String>>,
     // The tab that waits for its folder.
     entered: RefCell<View>,
-    sorts: RefCell<HashMap<String, (Sort, bool)>>,
+    sorts: Sorts,
+    // Beside other panes only the columns that fit are shown.
+    compact: Cell<bool>,
+    // How much wider the list is about to be.
+    growth: Cell<i32>,
     // The newest navigation, and the one already shown from memory.
     travel: Cell<u64>,
     shown: Cell<u64>,
@@ -274,12 +280,12 @@ pub struct List {
 }
 
 impl List {
-    pub fn new(hwnd: HWND, parent: HWND, dpi: i32) -> Self {
+    pub fn new(hwnd: HWND, parent: HWND, dpi: i32, sorts: Sorts) -> Self {
         let (sender, receiver) = mpsc::channel();
         let (found, results) = mpsc::channel();
         let (ahead, hints) = mpsc::channel::<String>();
         let answers = sender.clone();
-        let window = parent.0 as usize;
+        let window = hwnd.0 as usize;
         std::thread::spawn(move || {
             let _com = shell::Com::new();
             while let Ok(mut path) = hints.recv() {
@@ -326,7 +332,9 @@ impl List {
             back: RefCell::default(),
             next: RefCell::default(),
             entered: RefCell::default(),
-            sorts: RefCell::default(),
+            sorts,
+            compact: Cell::new(false),
+            growth: Cell::new(0),
             travel: Cell::new(0),
             shown: Cell::new(0),
             sender,
@@ -338,7 +346,7 @@ impl List {
             label: Cell::new(0),
             spans: RefCell::default(),
             hover: Cell::new(-1),
-            pool: Pool::new(parent, FOUND, found),
+            pool: Pool::new(hwnd, FOUND, found),
             results,
             asked: RefCell::default(),
             known: RefCell::default(),
@@ -609,7 +617,7 @@ impl List {
             self.shown.set(id);
             self.arrive(path, files, how);
             if let Some(app) = app() {
-                app.navigated();
+                app.navigated(self);
             }
         }
     }
@@ -634,13 +642,13 @@ impl List {
     pub fn changed(&self) {
         if !self.waiting.replace(true) {
             unsafe {
-                SetTimer(Some(self.parent), TIMER, 60, None);
+                SetTimer(Some(self.hwnd), TIMER, 60, None);
             }
         }
     }
     pub fn timer(&self) {
         unsafe {
-            let _ = KillTimer(Some(self.parent), TIMER);
+            let _ = KillTimer(Some(self.hwnd), TIMER);
         }
         self.waiting.set(false);
         self.refresh();
@@ -651,7 +659,7 @@ impl List {
     }
     fn read(&self, id: u64, path: &str, how: How) {
         let sender = self.sender.clone();
-        let window = self.parent.0 as usize;
+        let window = self.hwnd.0 as usize;
         let (by, down) = self.sort_of(path);
         let path = path.to_string();
         std::thread::spawn(move || {
@@ -943,6 +951,30 @@ impl List {
         if absolute(&path) && self.files.borrow().iter().any(Entry::has_length) {
             columns.push(Length);
         }
+        let width = |column: Column| {
+            let saved = self.widths.borrow().get(&column).copied();
+            saved.unwrap_or(self.px(match column {
+                Name => 260,
+                Time => 140,
+                Kind => 170,
+                Size if path == PC => 120,
+                Size => 100,
+                Length => 80,
+                Free => 120,
+                Place => 440,
+            }))
+        };
+        if self.compact.get() {
+            // The least needed go first. The bar for scrolling takes some place.
+            let room = self.room() - self.px(180 + 17);
+            for column in [Kind, Length, Free, Time, Size] {
+                let rest = columns.iter().filter(|column| **column != Name);
+                if rest.map(|column| width(*column)).sum::<i32>() <= room {
+                    break;
+                }
+                columns.retain(|other| *other != column);
+            }
+        }
         let header = HWND(send(self.hwnd, LVM_GETHEADER, 0, 0) as *mut _);
         if *self.columns.borrow() != columns {
             // Otherwise the header repaints itself after every single column.
@@ -951,18 +983,7 @@ impl List {
                 send(self.hwnd, LVM_DELETECOLUMN, 0, 0);
             }
             for (i, column) in columns.iter().enumerate() {
-                let width = match column {
-                    Name => 260,
-                    Time => 140,
-                    Kind => 170,
-                    Size if path == PC => 120,
-                    Size => 100,
-                    Length => 80,
-                    Free => 120,
-                    Place => 440,
-                };
                 let text = HSTRING::from(column.caption(&path));
-                let saved = self.widths.borrow().get(column).copied();
                 let info = LVCOLUMNW {
                     mask: LVCF_WIDTH | LVCF_TEXT | LVCF_FMT,
                     fmt: if matches!(column, Size | Length | Free) {
@@ -970,7 +991,7 @@ impl List {
                     } else {
                         LVCFMT_LEFT
                     },
-                    cx: saved.unwrap_or(self.px(width)),
+                    cx: width(*column),
                     pszText: PWSTR(text.as_ptr().cast_mut()),
                     ..Default::default()
                 };
@@ -996,9 +1017,69 @@ impl List {
             }
         }
     }
+    // A new place in the window. The control would paint itself after the move
+    // and after every column, so all of that is one picture.
+    pub fn stand(&self, area: &RECT, compact: bool) {
+        let mut old = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(self.hwnd, &mut old);
+            let points = std::slice::from_raw_parts_mut((&raw mut old).cast::<POINT>(), 2);
+            MapWindowPoints(None, Some(self.parent), points);
+        }
+        let shown = unsafe { GetWindowLongW(self.hwnd, GWL_STYLE) } as u32 & WS_VISIBLE.0 != 0;
+        if shown && old == *area && self.compact.get() == compact {
+            return self.fit();
+        }
+        // Asked directly, Windows leaves the control and its header out of all
+        // painting, and the control does not learn about it. A hidden one must
+        // first be shown, or it keeps its scroll bars and loses the header.
+        let paint = |on: usize| unsafe {
+            DefWindowProcW(self.hwnd, WM_SETREDRAW, WPARAM(on), LPARAM(0));
+        };
+        if shown {
+            paint(0);
+        }
+        // Narrower columns come first. Otherwise a bar for scrolling to the side
+        // shows up for a moment, and the control measures everything again.
+        let less = (area.right - area.left) - (old.right - old.left);
+        if shown && less < 0 {
+            self.growth.set(less);
+            self.set_compact(compact);
+            self.fit();
+            self.growth.set(0);
+        }
+        unsafe {
+            let mut flags = SWP_NOREDRAW | SWP_NOCOPYBITS | SWP_NOZORDER | SWP_NOACTIVATE;
+            if !shown {
+                flags |= SWP_SHOWWINDOW;
+            }
+            let (w, h) = (area.right - area.left, area.bottom - area.top);
+            let _ = SetWindowPos(self.hwnd, None, area.left, area.top, w, h, flags);
+        }
+        self.set_compact(compact);
+        self.fit();
+        if shown {
+            paint(1);
+        }
+        unsafe {
+            let how = RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN;
+            let _ = RedrawWindow(Some(self.hwnd), None, None, how);
+        }
+    }
+    fn set_compact(&self, on: bool) {
+        if self.compact.replace(on) != on && !on && !self.path.borrow().is_empty() {
+            self.set_columns();
+        }
+    }
     // One column takes the space left by the others, until the user resizes it.
     pub fn fit(&self) {
-        self.fit_in(client(self.hwnd).right);
+        if self.compact.get() && !self.path.borrow().is_empty() {
+            self.set_columns();
+        }
+        self.fit_in(self.room());
+    }
+    fn room(&self) -> i32 {
+        client(self.hwnd).right + self.growth.get()
     }
     // Sets the columns for this many rows before the scroll bar appears.
     fn make_room(&self, rows: usize) {
@@ -1626,7 +1707,29 @@ extern "system" fn list_proc(
         let Some(app) = app() else {
             return DefSubclassProc(hwnd, msg, wp, lp);
         };
-        let list = &app.list;
+        let Some(list) = app.list_of(hwnd) else {
+            return DefSubclassProc(hwnd, msg, wp, lp);
+        };
+        match msg {
+            WM_SETFOCUS | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => app.activate(hwnd),
+            LOADED => {
+                app.loaded(&list);
+                return LRESULT(0);
+            }
+            FOUND => {
+                list.found();
+                return LRESULT(0);
+            }
+            CHANGED => {
+                list.notified(wp, lp);
+                return LRESULT(0);
+            }
+            WM_TIMER if wp.0 == TIMER => {
+                list.timer();
+                return LRESULT(0);
+            }
+            _ => {}
+        }
         if msg == editor::NAME {
             list.rename();
             return LRESULT(0);

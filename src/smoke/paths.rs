@@ -33,11 +33,11 @@ fn inside() -> Result<()> {
     let hwnd = create(&dir)?;
     let a = app().unwrap();
     pump_until("folder", || count(&a) == 3);
-    a.list.pick(&["a.txt", "b ż.txt"]);
+    a.list().pick(&["a.txt", "b ż.txt"]);
     menu::shortcut(&a, VK_C, true, true, false);
     assert_eq!(pasted(), format!("{dir}\\a.txt\r\n{dir}\\b ż.txt"));
     println!("OK: ścieżki kilku plików, każda w swojej linii");
-    a.list.pick(&[]);
+    a.list().pick(&[]);
     menu::shortcut(&a, VK_C, true, true, false);
     assert_eq!(pasted(), dir);
     println!("OK: bez zaznaczenia ścieżka folderu");

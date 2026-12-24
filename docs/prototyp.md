@@ -22,13 +22,15 @@ Okno przesuniesz za pasek z nazwą folderu. Podwójne kliknięcie tego paska mak
 
 Ctrl+T albo plus obok tytułu otwiera nową kartę. Środkowy przycisk myszy na folderze otwiera go w karcie w tle, a na karcie ją zamyka. Ctrl+Tab i Ctrl+1–9 przełączają karty, Ctrl+W zamyka, Ctrl+Shift+T przywraca zamkniętą, a przeciąganie zmienia ich kolejność. Każda karta pamięta swoją historię, zaznaczenie i miejsce na liście. Po uruchomieniu bez wskazanego folderu wracają karty z ostatnio zamkniętego okna. Okno otwarte przez inny program na jednym folderze nie zastępuje zapisanych kart.
 
+Karty można pokazać obok siebie: jedna, dwie lub trzy kolumny albo cztery kafle. Służą do tego przyciski obok widoku listy i Ctrl+Shift+1–4, a w oknie węższym niż 1000 px jeden przycisk z menu. Kliknięcie wybiera panel: dostaje niebieską ramkę, a adres, drzewo, filtr i skróty dotyczą jego folderu. Kliknięcie karty widocznej w innym panelu przechodzi do niego, każda inna karta otwiera się w aktywnym. Granice paneli przesuwa się myszą. Pliki można przeciągać między panelami. Gdy brakuje kart, nowy panel pokazuje ten sam folder. Zamknięcie karty oddaje panel następnej ukrytej karcie, a gdy takiej nie ma, panel znika. W węższych panelach lista pomija mniej ważne kolumny. Gdy trzy kolumny się nie mieszczą, widać dwie, zawsze razem z aktywną. Układ wraca po uruchomieniu. Sprawdza to test `panes`.
+
 ## Menu pod prawym przyciskiem
 
 W zwykłym folderze kliknij prawym przyciskiem na liście plików. Menu dla zaznaczenia zawiera m.in. otwieranie, zmianę nazwy, kopiowanie, wycinanie, właściwości i dwa tryby usuwania. Dla pojedynczego pliku możesz wybrać program. Przy wykrytym 7-Zip dostępne są otwarcie w 7-Zip i dodanie do archiwum. Kliknięcie tła otwiera menu tworzenia folderu, wklejania, kopiowania ścieżki i właściwości. Shift + prawy przycisk otwiera menu Windows. „Ostatnie” i „Ten komputer” mają krótsze menu.
 
 Ctrl+Shift+C kopiuje ścieżki wszystkich zaznaczonych plików, każdą w osobnej linii. Bez zaznaczenia kopiuje ścieżkę folderu.
 
-Przeciągane pliki przyjmują foldery na liście, karty i drzewo. Na tym samym dysku pliki są przenoszone, na inny dysk kopiowane, Ctrl wymusza kopiowanie, a Shift przenoszenie. Przytrzymanie plików nad kartą przez 0,6 s otwiera jej folder. Przycisk „Nowy folder” obok pola adresu działa jak Ctrl+Shift+N, a w wąskim oknie zostaje z niego ikona. Sprawdza to test `dragging`.
+Przeciągane pliki przyjmują foldery na liście, karty i drzewo. Na tym samym dysku pliki są przenoszone, na inny dysk kopiowane, Ctrl wymusza kopiowanie, a Shift przenoszenie. Przytrzymanie plików nad kartą przez 0,6 s otwiera jej folder. Ikona nowego folderu obok pola adresu działa jak Ctrl+Shift+N. Sprawdza to test `dragging`.
 
 Skróty na liście: Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, Ctrl+Shift+N (nowy folder), F2 (zmiana nazwy), Delete, Shift+Delete, Alt+Enter (właściwości). Ctrl+Z cofa kolejno kopiowanie, przenoszenie, usuwanie do Kosza, zmianę nazwy, tworzenie folderu i przeciąganie. To samo jest w menu tła jako „Cofnij…”. Cofnięte kopie trafiają do Kosza.
 

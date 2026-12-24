@@ -215,10 +215,12 @@ pub fn label(
     }
 }
 
+// Radius, color, background and edge of ready corners.
+type Corner = (i32, u32, u32, i32, HDC);
 thread_local! {
     // Small ready pictures. Starting GDI+ for every row or button is slow.
     static FOLDERS: RefCell<Vec<(u32, u32, HDC)>> = const { RefCell::new(Vec::new()) };
-    static CORNERS: RefCell<Vec<(i32, u32, u32, HDC)>> = const { RefCell::new(Vec::new()) };
+    static CORNERS: RefCell<Vec<Corner>> = const { RefCell::new(Vec::new()) };
 }
 
 fn canvas(dc: HDC, w: i32, h: i32) -> HDC {
@@ -231,6 +233,36 @@ fn canvas(dc: HDC, w: i32, h: i32) -> HDC {
 
 // A rounded rectangle on a plain background: four ready corners and plain fills.
 pub fn shape(dc: HDC, rect: &RECT, radius: i32, color: COLORREF, back: COLORREF) {
+    plate(dc, rect, radius, color, back, 0);
+}
+// The same with an accent edge of that many pixels.
+pub fn framed(dc: HDC, rect: &RECT, radius: i32, color: COLORREF, back: COLORREF, edge: i32) {
+    plate(dc, rect, radius, color, back, edge);
+    let (r, all) = (radius, *rect);
+    let across = inset(all, r, 0);
+    let down = inset(all, 0, r);
+    for side in [
+        RECT {
+            bottom: all.top + edge,
+            ..across
+        },
+        RECT {
+            top: all.bottom - edge,
+            ..across
+        },
+        RECT {
+            right: all.left + edge,
+            ..down
+        },
+        RECT {
+            left: all.right - edge,
+            ..down
+        },
+    ] {
+        fill(dc, &side, ACCENT);
+    }
+}
+fn plate(dc: HDC, rect: &RECT, radius: i32, color: COLORREF, back: COLORREF, edge: i32) {
     let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
     let r = radius.min(w / 2).min(h / 2);
     if r <= 0 {
@@ -240,7 +272,7 @@ pub fn shape(dc: HDC, rect: &RECT, radius: i32, color: COLORREF, back: COLORREF)
     let disc = CORNERS.with_borrow_mut(|all| {
         let known = all
             .iter()
-            .find(|(n, c, b, _)| (*n, *c, *b) == (r, color.0, back.0));
+            .find(|(n, c, b, e, _)| (*n, *c, *b, *e) == (r, color.0, back.0, edge));
         if let Some((.., picture)) = known {
             return *picture;
         }
@@ -252,8 +284,11 @@ pub fn shape(dc: HDC, rect: &RECT, radius: i32, color: COLORREF, back: COLORREF)
             bottom: 2 * r,
         };
         fill(picture, &area, back);
-        round(picture, &area, r, color);
-        all.push((r, color.0, back.0, picture));
+        if edge > 0 {
+            round(picture, &area, r, ACCENT);
+        }
+        round(picture, &inset(area, edge, edge), r - edge, color);
+        all.push((r, color.0, back.0, edge, picture));
         picture
     });
     fill(dc, &inset(*rect, r, 0), color);

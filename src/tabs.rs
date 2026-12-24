@@ -1,5 +1,10 @@
 // Several folders open in one window, shown in its title bar.
-use crate::{App, app, client, disk::RECENT, list::View, places, theme};
+use crate::{
+    App, app, client,
+    disk::RECENT,
+    list::{List, View},
+    places, theme,
+};
 use std::cell::{Cell, RefCell};
 use windows::{
     Win32::{
@@ -27,11 +32,27 @@ enum Spot {
 // Which one is current, and all of them.
 type Saved = (usize, Vec<String>);
 
+#[derive(Default)]
+struct Tab {
+    view: View,
+    // The list of the pane that shows this tab.
+    pane: Option<HWND>,
+    // Added only to fill a pane.
+    extra: bool,
+}
+impl Tab {
+    fn new(view: View) -> Self {
+        Self {
+            view,
+            ..Default::default()
+        }
+    }
+}
+
 pub struct Tabs {
     strip: Cell<HWND>,
-    // The current one is only as fresh as the last time it was left.
-    all: RefCell<Vec<View>>,
-    current: Cell<usize>,
+    // Those on screen are only as fresh as the last time they were left.
+    all: RefCell<Vec<Tab>>,
     closed: RefCell<Vec<View>>,
     // Opened on a folder that another program asked for.
     guest: Cell<bool>,
@@ -42,8 +63,7 @@ impl Default for Tabs {
     fn default() -> Self {
         Self {
             strip: Cell::default(),
-            all: RefCell::new(vec![View::default()]),
-            current: Cell::new(0),
+            all: RefCell::new(vec![Tab::default()]),
             closed: RefCell::default(),
             guest: Cell::new(true),
             hover: Cell::new(Spot::Nothing),
@@ -79,11 +99,21 @@ fn names(paths: &[String]) -> Vec<String> {
 impl App {
     pub fn tab_paths(&self) -> Vec<String> {
         let all = self.tabs.all.borrow();
-        all.iter().map(|tab| tab.path.clone()).collect()
+        all.iter().map(|tab| tab.view.path.clone()).collect()
     }
-    #[cfg(test)]
+    // The tab in a pane, and in the active one.
+    pub fn tab_of(&self, pane: HWND) -> Option<usize> {
+        let all = self.tabs.all.borrow();
+        all.iter().position(|tab| tab.pane == Some(pane))
+    }
     pub fn current_tab(&self) -> usize {
-        self.tabs.current.get()
+        self.tab_of(self.list().hwnd).unwrap_or(0)
+    }
+    pub fn pane_name(&self, pane: HWND) -> String {
+        let mut names = names(&self.tab_paths());
+        self.tab_of(pane)
+            .map(|tab| names.swap_remove(tab))
+            .unwrap_or_default()
     }
     #[cfg(test)]
     pub fn tab_point(&self, index: usize, cross: bool) -> (HWND, LPARAM) {
@@ -105,7 +135,9 @@ impl App {
         let Some((current, mut paths)) = saved.filter(|_| !guest) else {
             return;
         };
+        let before = paths.len();
         paths.retain(|path| !path.is_empty());
+        let whole = paths.len() == before;
         let known = |path: &String| places::same(path, start);
         let current = if paths.get(current).is_some_and(known) {
             current
@@ -119,8 +151,13 @@ impl App {
             paths.push(start.into());
             paths.len() - 1
         };
-        self.tabs.current.set(current);
-        *self.tabs.all.borrow_mut() = paths.iter().map(|path| View::new(path)).collect();
+        self.single_pane();
+        let tabs = paths.iter().map(|path| Tab::new(View::new(path)));
+        *self.tabs.all.borrow_mut() = tabs.collect();
+        self.assign_tab(current, self.list().hwnd);
+        if whole {
+            self.restore_panes(paths.len(), current);
+        }
         self.repaint_tabs();
     }
     pub fn save_tabs(&self) {
@@ -129,53 +166,125 @@ impl App {
         if self.tabs.guest.get() && paths.len() < 2 {
             return;
         }
-        let current = self.tabs.current.get();
+        let current = self.current_tab();
+        self.save_panes();
         if let Ok(bytes) = serde_json::to_vec(&(current, paths)) {
             let _ = places::save(FILE, &bytes);
         }
     }
     // The list has just opened another folder.
-    pub fn tab_moved(&self) {
-        let current = self.tabs.current.get();
-        self.tabs.all.borrow_mut()[current].path = self.list.path();
+    pub fn tab_moved(&self, list: &List) {
+        let Some(index) = self.tab_of(list.hwnd) else {
+            return;
+        };
+        let path = list.path();
+        {
+            let tab = &mut self.tabs.all.borrow_mut()[index];
+            tab.extra &= tab.view.path == path;
+            tab.view.path = path;
+        }
         self.repaint_tabs();
-    }
-    pub fn tab_failed(&self) {
-        let current = self.tabs.current.get();
-        let path = self.tabs.all.borrow()[current].path.clone();
-        if !path.is_empty() && !places::same(&path, &self.list.path()) {
-            self.list.open(RECENT);
+        if self.pane_count() > 1 {
+            self.repaint_panes();
         }
     }
-    fn leave_tab(&self) {
-        let current = self.tabs.current.get();
-        let tab = &mut self.tabs.all.borrow_mut()[current];
+    pub fn tab_failed(&self, list: &List) {
+        let Some(index) = self.tab_of(list.hwnd) else {
+            return;
+        };
+        let path = self.tabs.all.borrow()[index].view.path.clone();
+        if !path.is_empty() && !places::same(&path, &list.path()) {
+            list.open(RECENT);
+        }
+    }
+    fn leave_tab(&self, list: &List) {
+        let Some(index) = self.tab_of(list.hwnd) else {
+            return;
+        };
+        let tab = &mut self.tabs.all.borrow_mut()[index];
         // Otherwise this tab is still waiting for its folder.
-        if tab.path == self.list.path() {
-            *tab = self.list.view();
+        if tab.view.path == list.path() {
+            tab.view = list.view();
         }
     }
-    fn enter_tab(&self, index: usize) {
-        self.tabs.current.set(index);
+    // Only notes which pane shows the tab.
+    pub fn assign_tab(&self, index: usize, pane: HWND) {
+        for (i, tab) in self.tabs.all.borrow_mut().iter_mut().enumerate() {
+            if i == index {
+                tab.pane = Some(pane);
+            } else if tab.pane == Some(pane) {
+                tab.pane = None;
+            }
+        }
+    }
+    pub fn fill_pane(&self, index: usize, list: &List) {
+        let view = self.tabs.all.borrow()[index].view.clone();
+        list.switch(view);
+    }
+    fn enter_tab(&self, index: usize, list: &List) {
+        self.assign_tab(index, list.hwnd);
         self.repaint_tabs();
-        let tab = self.tabs.all.borrow()[index].clone();
-        self.list.switch(tab);
+        self.fill_pane(index, list);
+    }
+    // A tab for a new pane: the next one in the background, or a new one with
+    // the same folder.
+    pub fn spare_tab(&self) -> usize {
+        let current = self.current_tab();
+        let mut all = self.tabs.all.borrow_mut();
+        let count = all.len();
+        let mut others = (current + 1..count).chain(0..current);
+        if let Some(index) = others.find(|i| all[*i].pane.is_none()) {
+            return index;
+        }
+        let path = all[current].view.path.clone();
+        all.push(Tab {
+            extra: true,
+            ..Tab::new(View::new(&path))
+        });
+        count
+    }
+    // The pane of this tab goes away.
+    pub fn free_tab(&self, list: &List) {
+        self.leave_tab(list);
+        let Some(index) = self.tab_of(list.hwnd) else {
+            return;
+        };
+        let mut all = self.tabs.all.borrow_mut();
+        all[index].pane = None;
+        let path = &all[index].view.path;
+        let same = |(i, tab): (usize, &Tab)| i != index && tab.view.path == *path;
+        if all[index].extra && all.iter().enumerate().any(same) {
+            all.remove(index);
+        }
     }
     pub fn show_tab(&self, index: usize) {
-        if index != self.tabs.current.get() && index < self.tabs.all.borrow().len() {
-            self.leave_tab();
-            self.enter_tab(index);
+        let pane = match self.tabs.all.borrow().get(index) {
+            Some(tab) => tab.pane,
+            None => return,
+        };
+        let list = self.list();
+        match pane {
+            Some(pane) if pane == list.hwnd => {}
+            Some(pane) => {
+                self.activate(pane);
+                self.focus_list();
+            }
+            None => {
+                self.leave_tab(&list);
+                self.enter_tab(index, &list);
+            }
         }
     }
     pub fn open_tab(&self, path: &str, show: bool) {
         self.add_tab(View::new(path), show);
     }
     fn add_tab(&self, tab: View, show: bool) {
-        self.leave_tab();
-        let index = self.tabs.current.get() + 1;
-        self.tabs.all.borrow_mut().insert(index, tab);
+        let list = self.list();
+        self.leave_tab(&list);
+        let index = self.current_tab() + 1;
+        self.tabs.all.borrow_mut().insert(index, Tab::new(tab));
         if show {
-            self.enter_tab(index);
+            self.enter_tab(index, &list);
         }
         self.repaint_tabs();
     }
@@ -186,15 +295,23 @@ impl App {
             }
             return;
         }
-        self.leave_tab();
+        let pane = self.tabs.all.borrow()[index].pane;
+        let list = pane.and_then(|pane| self.list_of(pane));
+        if let Some(list) = &list {
+            self.leave_tab(list);
+        }
         let tab = self.tabs.all.borrow_mut().remove(index);
-        self.tabs.closed.borrow_mut().push(tab);
-        let current = self.tabs.current.get();
-        if index == current {
-            let last = self.tabs.all.borrow().len() - 1;
-            self.enter_tab(index.min(last));
-        } else if index < current {
-            self.tabs.current.set(current - 1);
+        self.tabs.closed.borrow_mut().push(tab.view);
+        if let Some(list) = list {
+            let next = {
+                let all = self.tabs.all.borrow();
+                let mut others = (index..all.len()).chain((0..index).rev());
+                others.find(|i| all[*i].pane.is_none())
+            };
+            match next {
+                Some(next) => self.enter_tab(next, &list),
+                None => self.remove_pane(list.hwnd),
+            }
         }
         self.repaint_tabs();
     }
@@ -205,7 +322,7 @@ impl App {
             return None;
         }
         let shift = crate::key_down(VK_SHIFT);
-        let (current, count) = (self.tabs.current.get(), self.tabs.all.borrow().len());
+        let (current, count) = (self.current_tab(), self.tabs.all.borrow().len());
         match key {
             VK_T if shift => {
                 let tab = self.tabs.closed.borrow_mut().pop();
@@ -219,6 +336,7 @@ impl App {
             VK_TAB => self.show_tab((current + 1) % count),
             VK_9 => self.show_tab(count - 1),
             VIRTUAL_KEY(n @ 0x31..=0x38) if !shift => self.show_tab(n as usize - 0x31),
+            VIRTUAL_KEY(n @ 0x31..=0x34) if shift => self.show_panes(n as usize - 0x30),
             _ => return None,
         }
         Some(true)
@@ -232,8 +350,8 @@ impl App {
             x: msg.lParam.0 as i16 as i32,
             y: (msg.lParam.0 >> 16) as i16 as i32,
         };
-        let path = if msg.hwnd == self.list.hwnd {
-            self.list.folder_at(self.list.hit(point))
+        let path = if let Some(list) = self.list_of(msg.hwnd) {
+            list.folder_at(list.hit(point))
         } else if msg.hwnd == self.sidebar.hwnd {
             self.sidebar.folder_at(point)
         } else {
@@ -255,12 +373,7 @@ impl App {
             }
         };
         self.point_tab(Spot::Tab(index));
-        let current = index == self.tabs.current.get();
-        let path = if current {
-            self.list.path()
-        } else {
-            self.tabs.all.borrow()[index].path.clone()
-        };
+        let path = self.tabs.all.borrow()[index].view.path.clone();
         Some((index, path))
     }
     pub fn strip(&self) -> HWND {
@@ -305,7 +418,7 @@ impl App {
         // The widths of the tabs depend on the whole strip.
         self.repaint_tabs();
     }
-    fn repaint_tabs(&self) {
+    pub fn repaint_tabs(&self) {
         unsafe {
             let _ = InvalidateRect(Some(self.tabs.strip.get()), None, false);
         }
@@ -371,7 +484,10 @@ impl App {
         let all = client(strip);
         let (tabs, plus) = self.tab_places();
         let names = names(&self.tab_paths());
-        let (current, hover) = (self.tabs.current.get(), self.tabs.hover.get());
+        let (current, hover) = (self.current_tab(), self.tabs.hover.get());
+        let shown: Vec<_> = (self.tabs.all.borrow().iter())
+            .map(|tab| tab.pane.is_some())
+            .collect();
         let radius = self.px(8);
         unsafe {
             let mut ps = PAINTSTRUCT::default();
@@ -394,6 +510,7 @@ impl App {
                 let back = match (i == current, over) {
                     (true, _) => theme::PAPER,
                     (_, true) => theme::HOVER,
+                    _ if shown[i] => theme::HOVER,
                     _ => theme::FROST,
                 };
                 if back != theme::FROST {
@@ -411,11 +528,7 @@ impl App {
                     },
                     ..*tab
                 };
-                let color = if i == current {
-                    theme::INK
-                } else {
-                    theme::MUTED
-                };
+                let color = if shown[i] { theme::INK } else { theme::MUTED };
                 theme::label(dc, name, &text, self.fonts.ui, color, DT_LEFT);
                 if closing {
                     if hover == Spot::Cross(i) {
@@ -457,8 +570,6 @@ impl App {
         if to != from && from < tabs.len() {
             let tab = self.tabs.all.borrow_mut().remove(from);
             self.tabs.all.borrow_mut().insert(to, tab);
-            // The held one is always the current one.
-            self.tabs.current.set(to);
             self.tabs.pressed.set(Spot::Tab(to));
             self.point_tab(Spot::Tab(to));
             self.repaint_tabs();

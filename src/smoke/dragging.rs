@@ -6,7 +6,7 @@ use windows::Win32::System::{Com::IDataObject, SystemServices::*};
 
 const LEFT: MODIFIERKEYS_FLAGS = MK_LBUTTON;
 
-struct Drag {
+pub(super) struct Drag {
     target: IDropTarget,
     data: IDataObject,
     keys: MODIFIERKEYS_FLAGS,
@@ -14,7 +14,13 @@ struct Drag {
 }
 impl Drag {
     // Files over a point of a window, without touching the real mouse.
-    fn over(hwnd: HWND, zone: Zone, data: &IDataObject, point: POINT, copy: bool) -> Self {
+    pub(super) fn over(
+        hwnd: HWND,
+        zone: Zone,
+        data: &IDataObject,
+        point: POINT,
+        copy: bool,
+    ) -> Self {
         let mut point = point;
         unsafe {
             let _ = ClientToScreen(hwnd, &mut point);
@@ -45,7 +51,7 @@ impl Drag {
         }
         effect
     }
-    fn drop(self) {
+    pub(super) fn drop(self) {
         let mut effect = all();
         self.stay();
         let up = MODIFIERKEYS_FLAGS(self.keys.0 & !LEFT.0);
@@ -79,7 +85,7 @@ fn dragging() -> Result<()> {
     let hwnd = create(&text(&from))?;
     let a = app().unwrap();
     a.restore_tabs(&text(&from), false);
-    pump_until("from", || a.list.path() == text(&from) && count(&a) == 5);
+    pump_until("from", || a.list().path() == text(&from) && count(&a) == 5);
     let tab = |index: usize| {
         let (strip, at) = a.tab_point(index, false);
         let (x, y) = (at.0 as i16 as i32, (at.0 >> 16) as i16 as i32);
@@ -89,34 +95,34 @@ fn dragging() -> Result<()> {
     let hold = |names: &[&str]| {
         let paths: Vec<_> = names.iter().map(|name| text(&from.join(name))).collect();
         let data = shell::data(&paths).unwrap();
-        *a.list.dragged.borrow_mut() = paths;
+        *a.list().dragged.borrow_mut() = paths;
         data
     };
     let release = || {
-        a.list.dragged.borrow_mut().clear();
+        a.list().dragged.borrow_mut().clear();
         pump_until("done", || !a.jobs.busy());
     };
 
     // A folder on the list.
-    let names = a.list.names();
+    let names = a.list().names();
     let row = names.iter().position(|name| name == "Album").unwrap();
     let mut rect = RECT::default();
     unsafe {
         let area = Some(LPARAM(&mut rect as *mut _ as isize));
-        SendMessageW(a.list.hwnd, LVM_GETITEMRECT, Some(WPARAM(row)), area);
+        SendMessageW(a.list().hwnd, LVM_GETITEMRECT, Some(WPARAM(row)), area);
     }
     let middle = POINT {
         x: rect.left + 30,
         y: (rect.top + rect.bottom) / 2,
     };
     let data = hold(&["a.txt"]);
-    Drag::over(a.list.hwnd, Zone::List, &data, middle, false).drop();
+    Drag::over(a.list().hwnd, Zone::List, &data, middle, false).drop();
     release();
     assert!(from.join("Album/a.txt").exists() && !from.join("a.txt").exists());
     println!("OK: przeniesienie na folder z listy");
 
     let data = hold(&["Album"]);
-    let drag = Drag::over(a.list.hwnd, Zone::List, &data, middle, true);
+    let drag = Drag::over(a.list().hwnd, Zone::List, &data, middle, true);
     assert_eq!(drag.stay(), DROPEFFECT_NONE);
     drag.leave();
     release();
@@ -149,13 +155,13 @@ fn dragging() -> Result<()> {
     wait(500);
     drag.stay();
     drag.leave();
-    pump_until("tab opened", || a.list.path() == text(&to));
-    let bottom = client(a.list.hwnd).bottom;
+    pump_until("tab opened", || a.list().path() == text(&to));
+    let bottom = client(a.list().hwnd).bottom;
     let empty = POINT {
         x: 60,
         y: bottom - 60,
     };
-    Drag::over(a.list.hwnd, Zone::List, &data, empty, false).drop();
+    Drag::over(a.list().hwnd, Zone::List, &data, empty, false).drop();
     release();
     assert!(to.join("d.txt").exists() && !from.join("d.txt").exists());
     println!("OK: karta otwiera się pod plikami i przyjmuje je na liście");
@@ -192,7 +198,7 @@ fn dragging() -> Result<()> {
             mark(&data);
         }
         let start = Instant::now();
-        Drag::over(a.list.hwnd, Zone::List, &data, empty, true).drop();
+        Drag::over(a.list().hwnd, Zone::List, &data, empty, true).drop();
         // The other program may delete its files now.
         assert_eq!(a.jobs.busy(), ours);
         pump_until("copied", || !a.jobs.busy());
@@ -204,14 +210,14 @@ fn dragging() -> Result<()> {
     // The button makes a folder and asks for its name.
     a.action(CREATE)?;
     pump_until("new folder", || {
-        selected(&a).ends_with("Nowy folder") && a.list.editing()
+        selected(&a).ends_with("Nowy folder") && a.list().editing()
     });
-    a.list.end_edit(false);
+    a.list().end_edit(false);
     assert!(to.join("Nowy folder").is_dir());
     let enabled = || unsafe { IsWindowEnabled(a.button(CREATE)) }.as_bool();
     assert!(enabled());
-    a.list.open(RECENT);
-    pump_until("recent", || a.list.path() == RECENT);
+    a.list().open(RECENT);
+    pump_until("recent", || a.list().path() == RECENT);
     assert!(!enabled());
     println!("OK: przycisk nowego folderu");
     std::mem::drop(a);

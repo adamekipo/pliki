@@ -5,6 +5,15 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-24 18:46 +0100 — Claude Opus 5.6
+<!-- session-id: 9ba57e86-39ae-4f6c-a02d-15f4aba1aef7 -->
+- Cel: Karty w 2 i 3 kolumnach oraz 4 kaflach, ekstremalnie szybko i w Rust
+- Rezultat: Przełącznik układu, aktywny panel z ramką, przesuwane granice, przeciąganie między panelami, zapamiętany układ, menu w wąskim oknie. Lista maluje się raz po zmianie miejsca: krok granicy z 42 do 14–18 ms, podział z 36 do ok. 20 ms.
+- Zmiany: Nowe src/panes.rs i src/smoke/panes.rs; tabs, list, main, drop, menu, filter, sizes, theme, testy; docs/prototyp.md, TECH_STACK.md, PROJECT_STATE.md
+- Weryfikacja: check.ps1; testy okna panes, navigation, operations, copying, moving, recents, sticky, hide, paths, filter, sizes, jump, preview::window, tabs, dragging, speed; zrzuty 1, 2, 3 i 4 paneli; start 99 ms wobec 95 ms w 0.11.0
+- Otwarte / następny krok: Bez commita, wydania i instalacji. Nie sprawdzono fizyczną myszą ani skalowania innego niż 100%. README nie opisuje jeszcze paneli.
+
+
 ## 2026-12-24 17:52 +0100 — Claude Code (Opus 5.6)
 <!-- session-id: 64ab0582-908f-4f14-b270-a54c83a2163c -->
 - Cel: Wydać 0.11.0

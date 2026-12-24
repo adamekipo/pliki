@@ -9,6 +9,7 @@ mod jobs;
 mod jump;
 mod list;
 mod menu;
+mod panes;
 mod places;
 mod preview;
 mod setup;
@@ -22,7 +23,7 @@ mod theme;
 mod work;
 
 use disk::{PC, RECENT};
-use list::{How, List};
+use list::How;
 use sidebar::Sidebar;
 use std::{
     cell::{Cell, RefCell},
@@ -78,11 +79,14 @@ const BUTTONS: &[(usize, &str, &str)] = &[
     (MINIMIZE, "\u{e921}", "Minimalizuj"),
     (MAXIMIZE, "\u{e922}", "Maksymalizuj"),
     (CLOSE, "\u{e8bb}", "Zamknij"),
+    (panes::ONE, "", "Jedna kolumna (Ctrl+Shift+1)"),
+    (panes::ONE + 1, "", "Dwie kolumny (Ctrl+Shift+2)"),
+    (panes::ONE + 2, "", "Trzy kolumny (Ctrl+Shift+3)"),
+    (panes::FOUR, "", "Cztery kafle (Ctrl+Shift+4)"),
 ];
 // Those inside the address field, in their order on screen.
 fn address_buttons() -> impl Iterator<Item = usize> {
-    let elsewhere =
-        |id: &usize| matches!(*id, BACK..=UP | DETAILS..=MORE | CREATE | jump::BUTTON..=CLOSE);
+    let elsewhere = |id: &usize| matches!(*id, BACK..=UP | DETAILS..=MORE | CREATE | jump::BUTTON..=CLOSE | panes::ONE..);
     let all = BUTTONS.iter().map(|(id, ..)| *id);
     all.filter(move |id| !elsewhere(id))
 }
@@ -112,7 +116,7 @@ struct App {
     icon: HICON,
     dpi: i32,
     sidebar: Sidebar,
-    list: List,
+    panes: panes::Panes,
     filter: filter::Bar,
     recorder: places::Recorder,
     preview: preview::Preview,
@@ -131,6 +135,7 @@ struct Areas {
     title: RECT,
     address: RECT,
     create: RECT,
+    panes: RECT,
     view: RECT,
     size: RECT,
 }
@@ -272,21 +277,8 @@ impl App {
             let style = (WS_VSCROLL | WS_CLIPSIBLINGS).0;
             let tree = child(111, sidebar::class(), "", style)?;
             let sidebar = Sidebar::new(tree, dpi);
-            let list = child(
-                112,
-                WC_LISTVIEWW,
-                "Pliki",
-                LVS_REPORT | LVS_OWNERDATA | LVS_EDITLABELS | LVS_SHOWSELALWAYS,
-            )?;
-            SendMessageW(list, WM_SETFONT, Some(WPARAM(fonts.tree.0 as usize)), None);
-            SendMessageW(
-                list,
-                LVM_SETTEXTCOLOR,
-                None,
-                Some(LPARAM(theme::INK.0 as isize)),
-            );
-            let list = List::new(list, hwnd, dpi);
-            Ok(Self {
+            let panes = panes::Panes::new(hwnd, fonts.tree, dpi)?;
+            let app = Self {
                 hwnd,
                 edit,
                 tips,
@@ -303,7 +295,7 @@ impl App {
                 .unwrap_or_default(),
                 dpi,
                 sidebar,
-                list,
+                panes,
                 filter: filter::Bar::new(field),
                 recorder: places::Recorder::new(),
                 preview: preview::Preview::default(),
@@ -314,7 +306,9 @@ impl App {
                 tabs: Default::default(),
                 hover: Cell::new(0),
                 copied: Cell::new(false),
-            })
+            };
+            app.assign_tab(0, app.list().hwnd);
+            Ok(app)
         }
     }
     fn px(&self, n: i32) -> i32 {
@@ -330,6 +324,7 @@ impl App {
             bottom: all.bottom - margin,
         }
     }
+    #[cfg(test)]
     fn pane(hwnd: HWND, dpi: i32) -> RECT {
         theme::inset(Self::card(hwnd, dpi), 8 * dpi / 96, 6 * dpi / 96)
     }
@@ -349,11 +344,10 @@ impl App {
             88,
         );
         let view = rect(size.left - self.px(8 + 82), 54, size.left - self.px(8), 88);
-        // A narrow window keeps only the picture of this button.
-        let wide = all.right >= self.px(960);
-        let width = self.px(if wide { 128 } else { 42 });
         let gap = self.px(8);
-        let create = rect(view.left - gap - width, 54, view.left - gap, 88);
+        let width = self.px(if self.all_pane_buttons() { 142 } else { 42 });
+        let panes = rect(view.left - gap - width, 54, view.left - gap, 88);
+        let create = rect(panes.left - gap - self.px(42), 54, panes.left - gap, 88);
         Areas {
             card: Self::card(self.hwnd, self.dpi),
             side: RECT { right: side, ..all },
@@ -365,6 +359,7 @@ impl App {
             ),
             address: rect(side, 54, create.left - gap, 88),
             create,
+            panes,
             view,
             size,
         }
@@ -373,7 +368,6 @@ impl App {
         unsafe { GetDlgItem(Some(self.hwnd), id as i32) }.unwrap_or_default()
     }
     fn layout(&self) {
-        let pane = Self::pane(self.hwnd, self.dpi);
         self.place_tabs();
         let a = self.areas();
         // Without SWP_NOCOPYBITS Windows moves the old picture of a button, and by
@@ -394,15 +388,24 @@ impl App {
             place(self.button(id), x, 0, px(46), px(32));
         }
         let inside: Vec<_> = address_buttons().collect();
+        let layouts = panes::ONE..=panes::FOUR;
+        let current = panes::ONE + self.pane_count() - 1;
+        let (shown, hidden): (Vec<_>, Vec<_>) =
+            layouts.partition(|id| self.all_pane_buttons() || *id == current);
+        for (ids, how) in [(&shown, SW_SHOWNA), (&hidden, SW_HIDE)] {
+            for id in ids {
+                unsafe {
+                    let _ = ShowWindow(self.button(*id), how);
+                }
+            }
+        }
+        let layout_width = if shown.len() > 1 { 34 } else { 36 };
         let tools = px(34 * inside.len() as i32);
         for (group, ids, width) in [
             (a.view, &[DETAILS, TILES][..], 38),
             (a.size, &[LESS, MORE], 34),
-            (
-                a.create,
-                &[CREATE],
-                (a.create.right - a.create.left) * 96 / self.dpi - 6,
-            ),
+            (a.create, &[CREATE], 36),
+            (a.panes, &shown, layout_width),
             (
                 RECT {
                     left: a.address.right - tools - px(6),
@@ -431,15 +434,7 @@ impl App {
             a.side.right - px(4),
             a.card.bottom - px(TITLE_HEIGHT + 4),
         );
-        place(
-            self.list.hwnd,
-            pane.left,
-            pane.top,
-            pane.right - pane.left,
-            pane.bottom - pane.top - self.filter_height(),
-        );
-        self.layout_filter();
-        self.list.fit();
+        self.layout_panes();
         unsafe {
             let _ = InvalidateRect(Some(self.button(MAXIMIZE)), None, false);
             let _ = InvalidateRect(Some(self.hwnd), None, false);
@@ -459,13 +454,7 @@ impl App {
             let a = self.areas();
             theme::fill(dc, &all, theme::FROST);
             // The list is a square child window, so it sits inside a rounded card.
-            theme::shape(
-                dc,
-                &a.card,
-                self.px(CARD_RADIUS),
-                theme::PAPER,
-                theme::FROST,
-            );
+            self.paint_panes(dc);
             let icon = self.px(24);
             let _ = DrawIconEx(
                 dc,
@@ -496,13 +485,13 @@ impl App {
             );
             let radius = self.px(8);
             if GetFocus() == self.edit {
-                theme::shape(dc, &a.address, radius, theme::ACCENT, theme::FROST);
-                let inner = theme::inset(a.address, self.px(2), self.px(2));
-                theme::shape(dc, &inner, radius - self.px(2), theme::PAPER, theme::ACCENT);
+                let edge = self.px(2);
+                theme::framed(dc, &a.address, radius, theme::PAPER, theme::FROST, edge);
             } else {
                 theme::shape(dc, &a.address, radius, theme::PAPER, theme::FROST);
             }
             theme::shape(dc, &a.create, radius, theme::PAPER, theme::FROST);
+            theme::shape(dc, &a.panes, radius, theme::PAPER, theme::FROST);
             theme::shape(dc, &a.view, radius, theme::PAPER, theme::FROST);
             self.paint_filter(dc);
             theme::shape(dc, &a.size, radius, theme::PAPER, theme::FROST);
@@ -515,7 +504,7 @@ impl App {
         }
     }
     fn place(&self) -> String {
-        let path = self.list.path();
+        let path = self.list().path();
         match path.strip_suffix(r":\") {
             Some(letter) => format!("Dysk {letter}:"),
             None => places::label(&path).into(),
@@ -527,8 +516,9 @@ impl App {
             return;
         };
         let state = item.itemState.0;
-        let caption = id >= MINIMIZE;
-        let pinned = id == PIN && self.sidebar.pinned(&self.list.path());
+        let caption = (MINIMIZE..=CLOSE).contains(&id);
+        let layout = id >= panes::ONE;
+        let pinned = id == PIN && self.sidebar.pinned(&self.list().path());
         let icon = match id {
             PIN if pinned => "\u{e735}",
             COPY if self.copied.get() => "\u{e73e}",
@@ -541,7 +531,9 @@ impl App {
             theme::PAPER
         };
         let disabled = state & ODS_DISABLED.0 != 0;
-        let active = !disabled && matches!((id, self.list.zoom()), (DETAILS, 0) | (TILES, 1..));
+        let active = !disabled
+            && (matches!((id, self.list().zoom()), (DETAILS, 0) | (TILES, 1..))
+                || layout && id + 1 - panes::ONE == self.pane_count());
         let hover = self.hover.get() == id;
         let pressed = state & ODS_SELECTED.0 != 0;
         let (bg, fg) = if disabled {
@@ -587,16 +579,11 @@ impl App {
             } else {
                 self.fonts.icon
             };
-            let mut place = area;
-            if id == CREATE && area.right > self.px(60) {
-                place.right = self.px(32);
-                let text = RECT {
-                    left: place.right,
-                    ..area
-                };
-                theme::label(dc, "Nowy folder", &text, self.fonts.ui, fg, DT_LEFT);
+            if layout {
+                self.draw_panes(dc, &area, id + 1 - panes::ONE, fg, bg);
+            } else {
+                theme::label(dc, icon, &area, font, fg, DT_CENTER);
             }
-            theme::label(dc, icon, &place, font, fg, DT_CENTER);
             let _ = BitBlt(
                 item.hDC,
                 0,
@@ -614,7 +601,7 @@ impl App {
         }
     }
     fn address(&self) {
-        let path = self.list.path();
+        let path = self.list().path();
         unsafe {
             let _ = SetWindowTextW(self.edit, &HSTRING::from(&path));
             // The page of recent places has one look, as in Windows.
@@ -657,14 +644,25 @@ impl App {
         self.sidebar.mark(&path);
     }
     fn focus_list(&self) {
-        focus(self.list.hwnd);
+        focus(self.list().hwnd);
     }
-    fn navigated(&self) {
+    // The buttons that show how the active list looks.
+    fn repaint_views(&self) {
+        for id in [DETAILS, TILES].into_iter().chain(panes::ONE..=panes::FOUR) {
+            unsafe {
+                let _ = InvalidateRect(Some(self.button(id)), None, false);
+            }
+        }
+    }
+    fn navigated(&self, list: &list::List) {
+        self.tab_moved(list);
+        if list.hwnd != self.list().hwnd {
+            return;
+        }
         self.show_filter(false);
-        self.recorder.later(&self.list.path());
+        self.recorder.later(&self.list().path());
         self.hide_preview();
         self.address();
-        self.tab_moved();
         // The first time takes Windows long, so the start does it at the end.
         if unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
             self.focus_list();
@@ -689,16 +687,18 @@ impl App {
                 && done.ticket == GetClipboardSequenceNumber() as usize
             {
                 let _ = OleSetClipboard(None);
-                self.list.mark_cut(Vec::new());
+                self.mark_cut(&[]);
             }
         }
-        let shown = done.show.filter(|path| {
-            let parent = std::path::Path::new(path).parent();
-            parent == Some(std::path::Path::new(&self.list.path()))
-        });
-        match shown {
-            Some(path) => self.list.want(places::label(&path), false),
-            None => self.list.refresh(),
+        for list in self.lists() {
+            let shown = done.show.as_ref().filter(|path| {
+                let parent = std::path::Path::new(path).parent();
+                parent == Some(std::path::Path::new(&list.path()))
+            });
+            match shown {
+                Some(path) => list.want(places::label(path), false),
+                None => list.refresh(),
+            }
         }
         if let Err(e) = done.result {
             menu::report(self.hwnd, e);
@@ -708,6 +708,30 @@ impl App {
                 let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
             }
         }
+    }
+    fn mark_cut(&self, paths: &[String]) {
+        for list in self.lists() {
+            list.mark_cut(paths.to_vec());
+        }
+    }
+    // Background work of a list has something to show.
+    fn loaded(&self, list: &list::List) {
+        while let Some(event) = list.loaded() {
+            match event {
+                Some(list::Event::Opened) => self.navigated(list),
+                Some(list::Event::Failed(path, error)) => {
+                    // Only a folder that was just asked for deserves a message.
+                    if list.hwnd == self.list().hwnd {
+                        self.failed(&path, error);
+                    } else if list.path().is_empty() {
+                        list.open(RECENT);
+                    }
+                    self.tab_failed(list);
+                }
+                None => {}
+            }
+        }
+        self.refresh_filter();
     }
     fn action(&self, id: usize) -> Result<()> {
         let command = match id {
@@ -730,7 +754,7 @@ impl App {
         }
         match id {
             PIN => {
-                let path = self.list.path();
+                let path = self.list().path();
                 if std::path::Path::new(&path).is_absolute() {
                     match places::toggle(&path) {
                         Ok(paths) => {
@@ -749,12 +773,12 @@ impl App {
                     }
                 }
             }
-            BACK => self.list.travel(How::Back),
+            BACK => self.list().travel(How::Back),
             filter::BUTTON => self.show_filter(true),
-            NEXT => self.list.travel(How::Next),
+            NEXT => self.list().travel(How::Next),
             CONSOLE => self.console(""),
             CLAUDE => self.console("-NoExit -Command claude"),
-            UP => self.list.up(),
+            UP => self.list().up(),
             CREATE => {
                 self.focus_list();
                 menu::run(self, menu::CREATE);
@@ -775,21 +799,14 @@ impl App {
                 let size = match id {
                     DETAILS => 0,
                     TILES => 96,
-                    LESS => (self.list.zoom() - 32).max(32),
-                    _ => (self.list.zoom() + 32).clamp(64, 256),
+                    LESS => (self.list().zoom() - 32).max(32),
+                    _ => (self.list().zoom() + 32).clamp(64, 256),
                 };
-                self.list.set_zoom(size);
-                for button in [DETAILS, TILES] {
-                    unsafe {
-                        let _ = InvalidateRect(
-                            Some(GetDlgItem(Some(self.hwnd), button as i32)?),
-                            None,
-                            false,
-                        );
-                    }
-                }
+                self.list().set_zoom(size);
+                self.repaint_views();
                 self.focus_list();
             }
+            panes::ONE..=panes::FOUR => self.pane_button(id),
             _ => {}
         }
         Ok(())
@@ -800,10 +817,10 @@ impl App {
         }
         let key = VIRTUAL_KEY(msg.wParam.0 as u16);
         let ctrl = key_down(VK_CONTROL);
-        if self.list.editing()
-            && msg.hwnd == self.list.hwnd
+        if self.list().editing()
+            && msg.hwnd == self.list().hwnd
             && let Some(used) =
-                (self.list).edit_key(key, ctrl, key_down(VK_MENU), key_down(VK_SHIFT))
+                (self.list()).edit_key(key, ctrl, key_down(VK_MENU), key_down(VK_SHIFT))
         {
             return used;
         }
@@ -830,11 +847,11 @@ impl App {
             match key {
                 VK_RETURN => {
                     let path = text(self.edit);
-                    if path == self.list.path() {
+                    if path == self.list().path() {
                         self.address();
                         self.focus_list();
                     } else {
-                        self.list.open(&path);
+                        self.list().open(&path);
                     }
                 }
                 VK_ESCAPE => {
@@ -859,15 +876,15 @@ impl App {
                 VK_TAB => self.focus_list(),
                 _ => return false,
             }
-        } else if msg.hwnd == self.list.hwnd {
+        } else if msg.hwnd == self.list().hwnd {
             match key {
                 VK_BACK => {
                     let _ = self.action(UP);
                 }
                 VK_F5 => {
-                    sizes::forget(&self.list.path());
-                    self.sidebar.refresh(&self.list.path());
-                    self.list.refresh();
+                    sizes::forget(&self.list().path());
+                    self.sidebar.refresh(&self.list().path());
+                    self.list().refresh();
                 }
                 _ => return menu::shortcut(self, key, ctrl, key_down(VK_SHIFT), alt),
             }
@@ -878,19 +895,19 @@ impl App {
     }
     fn open_selected(&self) {
         if let Some(path) = self.sidebar.selected() {
-            if path == self.list.path() {
+            if path == self.list().path() {
                 self.focus_list();
             } else {
-                self.list.open(&path);
+                self.list().open(&path);
             }
         }
     }
     // Opens what is selected in the list. Programs start on their own thread,
     // so a slow one never freezes the window.
     fn open_files(&self) {
-        let chosen = self.list.selected();
+        let chosen = self.list().selected();
         if let Some((path, true)) = chosen.first() {
-            self.list.open(path);
+            self.list().open(path);
             return;
         }
         for (path, _) in chosen.into_iter().filter(|(_, folder)| !folder) {
@@ -912,7 +929,7 @@ impl App {
         }
     }
     fn console(&self, args: &'static str) {
-        let dir = self.list.path();
+        let dir = self.list().path();
         if !std::path::Path::new(&dir).is_absolute() {
             return;
         }
@@ -938,8 +955,8 @@ impl App {
                 MB_OK | MB_ICONWARNING,
             );
         }
-        if self.list.path().is_empty() {
-            self.list.open(PC);
+        if self.list().path().is_empty() {
+            self.list().open(PC);
         }
     }
 }
@@ -1020,13 +1037,13 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_ERASEBKGND => return LRESULT(1),
             WM_ENDSESSION if wp.0 != 0 => {
                 if let Some(app) = app() {
-                    places::closed(&app.list.path());
+                    places::closed(&app.list().path());
                     app.save_tabs();
                 }
             }
             WM_CLOSE => {
                 if let Some(app) = app() {
-                    places::closed(&app.list.path());
+                    places::closed(&app.list().path());
                     app.save_tabs();
                 }
                 // Finish copying first. Its progress window stays visible.
@@ -1064,30 +1081,15 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     return LRESULT(1);
                 }
                 WM_SIZE if wp.0 != SIZE_MINIMIZED as usize => app.layout(),
-                OPEN_PATH => app.list.open(&Box::from_raw(lp.0 as *mut String)),
+                OPEN_PATH => app.list().open(&Box::from_raw(lp.0 as *mut String)),
                 OPEN_FILES => app.open_files(),
                 preview::FOLLOW => app.follow_preview(),
-                list::LOADED => {
-                    while let Some(event) = app.list.loaded() {
-                        match event {
-                            Some(list::Event::Opened) => app.navigated(),
-                            Some(list::Event::Failed(path, error)) => {
-                                app.failed(&path, error);
-                                app.tab_failed();
-                            }
-                            None => {}
-                        }
-                    }
-                    app.refresh_filter();
-                }
                 WM_COMMAND if wp.0 == (EN_CHANGE as usize) << 16 | filter::FIELD => {
                     app.filter_changed();
                 }
-                list::FOUND => app.list.found(),
                 sizes::COUNTED => {
                     sizes::counted(&app, *Box::from_raw(lp.0 as *mut sizes::Report));
                 }
-                list::CHANGED => app.list.notified(wp, lp),
                 jobs::DONE => {
                     let done = *Box::from_raw(lp.0 as *mut jobs::Done);
                     app.jobs.finished();
@@ -1097,7 +1099,9 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     let (path, name) = *Box::from_raw(lp.0 as *mut (String, String));
                     match menu::rename(hwnd, &path, &name) {
                         Ok(()) => {
-                            let shown = app.list.renamed(&path, &name);
+                            let lists = app.lists();
+                            let shown = lists.iter().filter(|list| list.renamed(&path, &name));
+                            let shown: Vec<_> = shown.collect();
                             let new = std::path::Path::new(&path).with_file_name(&name);
                             let new = new.to_string_lossy().into_owned();
                             app.jobs.remember(jobs::Record {
@@ -1105,16 +1109,19 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                                 steps: vec![jobs::Step::Moved { old: path, new }],
                                 lost: None,
                             });
-                            if shown {
-                                app.list.want(&name, false);
+                            for list in shown {
+                                list.want(&name, false);
                             }
                         }
                         Err(e) => menu::report(hwnd, e),
                     }
                 }
-                WM_TIMER if wp.0 == list::TIMER => app.list.timer(),
                 // A drive was connected or removed.
-                WM_DEVICECHANGE if app.list.path() == PC => app.list.changed(),
+                WM_DEVICECHANGE => {
+                    for list in app.lists().iter().filter(|list| list.path() == PC) {
+                        list.changed();
+                    }
+                }
                 WM_TIMER if wp.0 == COPIED_TIMER => {
                     let _ = KillTimer(Some(hwnd), COPIED_TIMER);
                     app.copied.set(false);
@@ -1136,41 +1143,59 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     if PtInRect(&app.areas().address, point).as_bool() {
                         focus(app.edit);
                         select_all(app.edit);
+                    } else {
+                        app.press_panes(point);
                     }
+                }
+                WM_MOUSEMOVE => app.drag_border(POINT {
+                    x: lp.0 as i16 as i32,
+                    y: (lp.0 >> 16) as i16 as i32,
+                }),
+                WM_LBUTTONUP | WM_CAPTURECHANGED => app.release_border(),
+                WM_SETCURSOR if wp.0 == hwnd.0 as usize && lp.0 as u32 & 0xffff == HTCLIENT => {
+                    let Some(cursor) = app.border_cursor() else {
+                        return DefWindowProcW(hwnd, msg, wp, lp);
+                    };
+                    SetCursor(LoadCursorW(None, cursor).ok());
+                    return LRESULT(1);
                 }
                 WM_COMMAND if matches!((wp.0 >> 16) as u32, EN_SETFOCUS | EN_KILLFOCUS) => {
                     let _ = InvalidateRect(Some(hwnd), Some(&app.areas().address), false);
                 }
-                WM_DRAWITEM if (BACK..=CLOSE).contains(&wp.0) => {
+                WM_DRAWITEM if (BACK..=panes::FOUR).contains(&wp.0) => {
                     app.draw(&*(lp.0 as *const DRAWITEMSTRUCT));
                     return LRESULT(1);
                 }
-                WM_COMMAND if wp.0 >> 16 == 0 && (BACK..=CLOSE).contains(&wp.0) => {
+                WM_COMMAND if wp.0 >> 16 == 0 && (BACK..=panes::FOUR).contains(&wp.0) => {
                     if let Err(e) = app.action(wp.0) {
                         display_error(hwnd, e);
                     }
                 }
                 WM_NOTIFY => {
                     let header = &*(lp.0 as *const NMHDR);
-                    if header.hwndFrom == app.list.hwnd {
+                    if let Some(list) = app.list_of(header.hwndFrom) {
                         if header.code == LVN_ITEMACTIVATE {
                             let _ = PostMessageW(Some(hwnd), OPEN_FILES, WPARAM(0), LPARAM(0));
                         }
-                        return LRESULT(app.list.notify(lp, &app.fonts));
+                        return LRESULT(list.notify(lp, &app.fonts));
                     }
                 }
                 TREE_OPEN => app.open_selected(),
                 // Takes Windows tens of milliseconds, so it waits for the picture.
                 STARTED => {
+                    app.open_panes();
                     for (hwnd, zone) in [
-                        (app.list.hwnd, drop::Zone::List),
                         (app.strip(), drop::Zone::Tabs),
                         (app.sidebar.hwnd, drop::Zone::Tree),
                     ] {
                         let _ = drop::Target::register(hwnd, zone);
                     }
                 }
-                WM_ACTIVATEAPP if wp.0 != 0 && app.list.path() == RECENT => app.list.refresh(),
+                WM_ACTIVATEAPP if wp.0 != 0 => {
+                    for list in app.lists().iter().filter(|list| list.path() == RECENT) {
+                        list.refresh();
+                    }
+                }
                 _ => return DefWindowProcW(hwnd, msg, wp, lp),
             }
             return LRESULT(0);
@@ -1188,7 +1213,7 @@ fn create(start: &str) -> Result<HWND> {
     unsafe {
         let _ = PostMessageW(Some(hwnd), STARTED, WPARAM(0), LPARAM(0));
     }
-    app().unwrap().list.open(start);
+    app().unwrap().list().open(start);
     Ok(hwnd)
 }
 // Makes the whole window without showing it yet.
@@ -1303,13 +1328,13 @@ fn run() -> Result<()> {
     if let Some(app) = app() {
         app.restore_tabs(&start, std::env::args().len() > 1);
         // The first picture already has the files in it.
-        app.list.open_ready(&start, ready);
+        app.list().open_ready(&start, ready);
     }
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
         if let Some(app) = app() {
             // Files first, then the rest of the window, then what is not seen.
-            let _ = UpdateWindow(app.list.hwnd);
+            let _ = UpdateWindow(app.list().hwnd);
             let _ = RedrawWindow(Some(hwnd), None, None, RDW_UPDATENOW | RDW_ALLCHILDREN);
             app.focus_list();
         }
