@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-24 23:35 +0100 — Claude (Opus 5.6)
+<!-- session-id: aa21181a-02c0-40e8-bcf4-d99d91d038a7 -->
+- Cel: Wydać i zainstalować 0.13.0
+- Rezultat: 0.13.0 na GitHubie i na koncie użytkownika; przed wydaniem usunięte: brak funkcji Win32_Security w programie (testy ją miały), znikające tło okna przy rysowaniu punktu z osobnego wątku i postoje 500 ms przy zegarze 40 ms
+- Zmiany: src/awake.rs, main.rs, Cargo.toml, Cargo.lock, tools/check.ps1, PROJECT_STATE.md, TECH_STACK.md
+- Weryfikacja: check.ps1 kod 0, wszystkie testy okna kod 0; 39 uruchomień ostatecznego pliku bez pustego tła; Defender czysty; SHA-256 pobranego i zainstalowanego pliku zgodne
+- Otwarte / następny krok: Pobór prądu nie zmierzony; przerwany odczyt bez testu; uwagi użytkownika po używaniu 0.13.0
+
 ## 2026-12-24 22:47 +0100 — Claude (Opus 5.6)
 <!-- session-id: aa21181a-02c0-40e8-bcf4-d99d91d038a6 -->
 - Cel: Usunąć zacięcia 260-480 ms przy otwieraniu folderów i podglądu
