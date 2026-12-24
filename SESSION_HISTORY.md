@@ -5,6 +5,22 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-24 17:52 +0100 — Claude Code (Opus 5.6)
+<!-- session-id: 64ab0582-908f-4f14-b270-a54c83a2163c -->
+- Cel: Wydać 0.11.0
+- Rezultat: Wersja 0.11.0 z przeciąganiem na karty i drzewo oraz przyciskiem Nowy folder jest zainstalowana i opublikowana na GitHubie. Poprawiono karty, które po zwężeniu okna nie rysowały się od nowa i gubiły przycisk plus.
+- Zmiany: Cargo.toml, src/tabs.rs, src/smoke/tabs.rs, README.md, README.pl.md, docs/obrazy/okno.png, PROJECT_STATE.md
+- Weryfikacja: check.ps1: 21 testów OK; testy tabs::window i dragging OK na ostatecznym kodzie; Defender bez zagrożeń; suma zainstalowanego pliku i instalatora pobranego bez logowania zgodna.
+- Otwarte / następny krok: Prawdziwe przeciąganie myszą sprawdza użytkownik. Film w README pokazuje okno bez nowego przycisku.
+
+## 2026-12-24 17:01 +0100 — Claude Code (Opus 5.6)
+<!-- session-id: 1dad1da3-0127-4ac5-a5d8-f5fbdad6b09c -->
+- Cel: Przeciąganie przez silnik Rust, także między kartami, i przycisk Nowy folder
+- Rezultat: Pliki można upuszczać na foldery, karty i drzewo; przeciąganie między oknami nie korzysta już z kopiowania Windows. Dodany przycisk Nowy folder.
+- Zmiany: src/drop.rs, tabs.rs, sidebar.rs, main.rs, menu.rs, jobs.rs, list.rs, smoke/dragging.rs, docs/prototyp.md, TECH_STACK.md, PROJECT_STATE.md
+- Weryfikacja: tools/check.ps1: 21 testów OK; test dragging i 13 testów okna OK w release; 1000 plików między oknami 0,3–0,4 s; zrzuty okna obejrzane. Fizycznej myszy nie sprawdzano.
+- Otwarte / następny krok: Commit, wydanie i instalacja czekają na decyzję użytkownika; potem odświeżyć zrzuty w README.
+
 ## 2026-12-24 10:23 +0100 — Claude Code (Opus 5.6)
 <!-- session-id: 0adbb9f4-3fe8-4711-95f5-dd8ed27d845b -->
 - Cel: Dokończyć usuwanie poprzedniego repozytorium
