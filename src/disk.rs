@@ -331,6 +331,18 @@ fn odd(text: &str) -> Option<String> {
     (exact && std::fs::symlink_metadata(wide_path(path)).is_ok()).then(|| path.into())
 }
 
+// What went wrong, without the number that only programmers need.
+pub fn plain(error: &io::Error) -> String {
+    let text = error.to_string();
+    let end = text.rfind(" (os error").unwrap_or(text.len());
+    text[..end].into()
+}
+#[test]
+fn errors_are_plain() {
+    let text = plain(&io::Error::from_raw_os_error(5));
+    assert!(!text.is_empty() && !text.contains("os error"), "{text}");
+}
+
 // Replaces names like %APPDATA% in a typed path. Unknown ones stay.
 pub fn expand(text: &str) -> String {
     let mut parts = text.split('%');

@@ -412,6 +412,18 @@ impl List {
     pub fn zoom(&self) -> i32 {
         self.zoom.get()
     }
+    // Sets the width of the second column like the mouse does.
+    #[cfg(test)]
+    pub fn column_test(&self, width: i32) -> i32 {
+        if width > 0 {
+            send(self.hwnd, LVM_SETCOLUMNWIDTH, 1, width as isize);
+            self.resized(1);
+        } else {
+            self.widths.borrow_mut().clear();
+            self.set_columns();
+        }
+        send(self.hwnd, LVM_GETCOLUMNWIDTH, 1, 0) as i32
+    }
     #[cfg(test)]
     pub fn stand_on(&self, name: &str) {
         let files = self.files.borrow().clone();
@@ -1141,6 +1153,7 @@ impl List {
         }
         let width = |column: Column| {
             let saved = self.widths.borrow().get(&column).copied();
+            let saved = saved.or_else(|| Some(self.px(crate::place::column(column as usize)?)));
             saved.unwrap_or(self.px(match column {
                 Name => 260,
                 Time => 140,
@@ -1305,6 +1318,10 @@ impl List {
         if let Some(column) = self.columns.borrow().get(index as usize) {
             let width = send(self.hwnd, LVM_GETCOLUMNWIDTH, index as usize, 0);
             self.widths.borrow_mut().insert(*column, width as i32);
+            // Names take the rest of the window, whatever its size next time.
+            if *column != Name {
+                crate::place::set_column(*column as usize, width as i32 * 96 / self.px(96));
+            }
         }
         self.fit();
     }

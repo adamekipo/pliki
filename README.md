@@ -1,12 +1,12 @@
 # Pliki
 
-A fast file explorer for Windows, written in Rust. One 1.5 MB file, no administrator rights, no internet connection.
+A fast file explorer for Windows, written in Rust. One 1.6 MB file, no administrator rights, no internet connection.
 
 ### [⬇ Download the installer for Windows (64-bit)](https://github.com/adamekipo/pliki/releases/latest/download/Pliki-instalator-x64.exe)
 
 [Opis po polsku](README.pl.md)
 
-![Pliki with tabs, the folder tree and thumbnails](docs/obrazy/okno.png)
+![Pliki with tabs, clickable folders in the address bar, the folder tree and thumbnails](docs/obrazy/okno.png)
 
 "Pliki" is Polish for "files". The interface is in Polish.
 
@@ -60,13 +60,27 @@ Your times will differ with the drive, the number of files and the antivirus pro
 | The preview pane depends on the programs you have installed | Space shows photos, videos, PDF, Markdown and text in a large window. Arrows go to the next file |
 | Search also goes through all subfolders | Ctrl+F narrows the open folder while you type |
 | Parent folders scroll out of the tree | Parent folders stay at the top of the tree, one click away |
+| The middle mouse button on a folder opens a new window | It opens a tab in the background, also from the tree and from the address bar |
 | Folder sizes are in Properties, one folder at a time | Ctrl+Shift+S counts them all and sorts by size |
 | The menu grows with every program you install | A short menu with file operations. Shift + right click opens the Windows one |
 | A console in the folder takes a few clicks | One button opens PowerShell there, another one opens the folder in Claude, Codex or Antigravity |
 
+![Ctrl+P finds folders by a few letters of the name](docs/obrazy/szukanie.png)
+
+### Everyday work
+
+- **Address bar:** click any folder in the path to go there. Click beside it, or press Ctrl+L, to type a path. File paths and names such as `%APPDATA%` work too.
+- **Icon size:** Ctrl + mouse wheel goes from details up to 256 px. Each folder keeps its size and sorting.
+- **Layout:** you can drag the edges of the tree, the panes and the columns. Pliki keeps the widths, the window size and its position.
+- **Renaming:** Tab saves the name and goes on to the next file.
+- **Keyboard:** Tab moves between the panes and the tree. Ctrl+Enter opens the selected folders in tabs.
+- **After an operation:** after you delete a file, the keyboard stays at the next one. Pasted files are selected.
+
 Copy, cut, paste, drag and drop, rename with F2, undo with Ctrl+Z, the Recycle Bin, recent files and frequent folders work the way you know them. You can also drop files on a tab or on a folder in the tree.
 
 ![Four folders in one window](docs/obrazy/panele.png)
+
+![Choosing the AI program that opens the folder](docs/obrazy/programy.png)
 
 ![A photo, a video, a Markdown file and a PDF opened with the space bar](docs/obrazy/podglady.png)
 

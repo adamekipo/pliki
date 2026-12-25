@@ -123,6 +123,95 @@ fn window() -> Result<()> {
     assert!(moved == 0 || moved == a.px(32), "{moved}");
     assert_eq!(a.areas().card.left, left + a.px(60));
     println!("OK: okno wraca na swoje miejsce");
+    // It came back hidden, as at the start of the program.
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    // Folders of the address.
+    a.list().open(&dir);
+    pump_until("adres", || a.list().path() == dir);
+    wait(100);
+    let paint = || unsafe {
+        let _ = RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE | RDW_UPDATENOW);
+    };
+    paint();
+    let tap = |down: u32, up: u32, at: POINT| unsafe {
+        let at = Some(LPARAM((at.y << 16 | at.x) as isize));
+        SendMessageW(hwnd, down, None, at);
+        SendMessageW(hwnd, up, None, at);
+    };
+    let crumbs = a.crumb_points();
+    let above = crumbs.len() - 2;
+    assert_eq!(crumbs[above + 1].0, "Nawyki");
+    assert!(!a.typing());
+    let before = a.tab_count();
+    tap(WM_MBUTTONDOWN, WM_MBUTTONUP, crumbs[above].1);
+    assert_eq!((a.tab_count(), a.list().path()), (before + 1, dir.clone()));
+    tap(WM_LBUTTONDOWN, WM_LBUTTONUP, crumbs[above].1);
+    pump_until("folder z adresu", || a.list().path() == root);
+    paint();
+    // Beside the folders typing starts, and leaving brings the folders back.
+    let last = a.crumb_points().pop().unwrap().1;
+    let room = a.areas().address;
+    let free = POINT {
+        x: room.right - a.px(34 * 3 + 30),
+        y: last.y,
+    };
+    tap(WM_LBUTTONDOWN, WM_LBUTTONUP, free);
+    assert!(a.typing());
+    assert_eq!(
+        (unsafe { GetFocus() }, text(a.edit)),
+        (a.edit, root.clone())
+    );
+    a.focus_list();
+    pump_until("koniec pisania", || !a.typing());
+    println!("OK: foldery w adresie");
+
+    // Windows gives the keyboard to the window, which passes it on.
+    a.sidebar.take_focus();
+    unsafe {
+        SendMessageW(hwnd, WM_ACTIVATE, Some(WPARAM(WA_INACTIVE as usize)), None);
+        for _ in 0..2 {
+            SetFocus(Some(hwnd))?;
+            assert_eq!(GetFocus(), a.sidebar.hwnd);
+        }
+        // Also from outside, twice.
+        for _ in 0..2 {
+            SendMessageW(hwnd, WM_SETFOCUS, None, None);
+            assert_eq!(GetFocus(), a.sidebar.hwnd);
+        }
+        a.type_address();
+        let _ = ShowWindow(a.edit, SW_HIDE);
+        SetFocus(Some(hwnd))?;
+        assert_eq!(GetFocus(), a.list().hwnd);
+    }
+    println!("OK: klawiatura wraca na swoje miejsce");
+
+    // Widths of columns come back too.
+    a.list().set_zoom(0);
+    assert_eq!(a.list().column_test(211), 211);
+    crate::place::save(hwnd);
+    crate::place::set_column(1, 90);
+    let _ = crate::place::restore(hwnd);
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    assert_eq!(a.list().column_test(0), 211);
+    println!("OK: szerokości kolumn");
+
+    // The menu of the tree.
+    let lines = |path: &str| crate::menu::branch_lines(&a, path);
+    assert_eq!(lines(PC).len(), 1);
+    let name = |path: &str| lines(path)[1].1;
+    assert_eq!(name(&other), "Dodaj do ulubionych");
+    crate::menu::branch_run(&a, &other, PIN)?;
+    assert_eq!(name(&other), "Usuń z ulubionych");
+    crate::menu::branch_run(&a, &other, PIN)?;
+    assert_eq!(name(&other), "Dodaj do ulubionych");
+    println!("OK: menu drzewa");
+
+    // Ctrl+Backspace takes a word, here a folder of the path.
+    unsafe { SetWindowTextW(a.edit, &HSTRING::from(r"C:\Zdjęcia\Łąka"))? };
+    unsafe { SendMessageW(a.edit, EM_SETSEL, Some(WPARAM(15)), Some(LPARAM(15))) };
+    erase_word(a.edit);
+    assert_eq!(text(a.edit), r"C:\Zdjęcia\");
+    println!("OK: Ctrl+Backspace w adresie");
     std::mem::drop(a);
     finish(hwnd);
     Ok(())

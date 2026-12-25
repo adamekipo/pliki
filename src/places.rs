@@ -133,6 +133,7 @@ pub fn forget() {
         crate::looks::FILE,
         crate::panes::FILE,
         crate::place::FILE,
+        crate::place::COLUMNS,
         crate::tabs::FILE,
     ] {
         let _ = fs::remove_file(storage().join(name));

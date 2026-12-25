@@ -3,6 +3,7 @@
 mod agents;
 mod awake;
 mod copy;
+mod crumbs;
 mod disk;
 mod drop;
 mod filter;
@@ -102,6 +103,8 @@ const CARD_MARGIN: i32 = 12;
 const CARD_RADIUS: i32 = 10;
 const TREE_OPEN: u32 = WM_APP + 3;
 const STARTED: u32 = WM_APP + 62;
+// The keyboard has left the address.
+const ADDRESS_LEFT: u32 = WM_APP + 63;
 const CLASS: PCWSTR = w!("ExplorerRust.Main");
 
 thread_local! {
@@ -122,6 +125,9 @@ struct App {
     dpi: i32,
     sidebar: Sidebar,
     panes: panes::Panes,
+    crumbs: crumbs::Bar,
+    // Where the keyboard was when another program took over.
+    away: Cell<HWND>,
     filter: filter::Bar,
     recorder: places::Recorder,
     preview: preview::Preview,
@@ -282,6 +288,7 @@ impl App {
                 );
             }
             let edit = child(110, w!("EDIT"), "", ES_AUTOHSCROLL as u32)?;
+            let _ = ShowWindow(edit, SW_HIDE);
             let field = child(filter::FIELD, w!("EDIT"), "", ES_AUTOHSCROLL as u32)?;
             let style = (WS_VSCROLL | WS_CLIPSIBLINGS).0;
             let tree = child(111, sidebar::class(), "", style)?;
@@ -305,6 +312,8 @@ impl App {
                 dpi,
                 sidebar,
                 panes,
+                crumbs: crumbs::Bar::default(),
+                away: Cell::default(),
                 filter: filter::Bar::new(field),
                 recorder: places::Recorder::new(),
                 preview: preview::Preview::default(),
@@ -489,7 +498,7 @@ impl App {
                 DT_LEFT,
             );
             let radius = self.px(8);
-            if GetFocus() == self.edit {
+            if self.typing() {
                 let edge = self.px(2);
                 theme::framed(dc, &a.address, radius, theme::PAPER, theme::FROST, edge);
             } else {
@@ -499,6 +508,7 @@ impl App {
             theme::shape(dc, &a.create, radius, theme::PAPER, theme::FROST);
             theme::shape(dc, &a.panes, radius, theme::PAPER, theme::FROST);
             theme::shape(dc, &a.view, radius, theme::PAPER, theme::FROST);
+            self.paint_crumbs(dc);
             self.paint_filter(dc);
             let (x, y) = (dirty.left, dirty.top);
             let _ = BitBlt(screen, x, y, w, h, Some(dc), x, y, SRCCOPY);
@@ -646,6 +656,7 @@ impl App {
             );
             let _ = InvalidateRect(Some(self.hwnd), Some(&self.areas().title), false);
         }
+        self.repaint_address();
         self.sidebar.mark(&path);
     }
     fn focus_list(&self) {
@@ -767,21 +778,7 @@ impl App {
             PIN => {
                 let path = self.list().path();
                 if std::path::Path::new(&path).is_absolute() {
-                    match places::toggle(&path) {
-                        Ok(paths) => {
-                            self.sidebar.update_favorites(paths);
-                            self.address();
-                            self.focus_list();
-                        }
-                        Err(e) => unsafe {
-                            MessageBoxW(
-                                Some(self.hwnd),
-                                &HSTRING::from(e.to_string()),
-                                w!("Nie zapisano ulubionych"),
-                                MB_ICONWARNING,
-                            );
-                        },
-                    }
+                    self.pin(&path);
                 }
             }
             BACK => self.list().travel(How::Back),
@@ -797,8 +794,7 @@ impl App {
             jump::BUTTON => self.show_jump(),
             COPY => {
                 self.address();
-                focus(self.edit);
-                select_all(self.edit);
+                self.type_address();
                 unsafe {
                     SendMessageW(self.edit, WM_COPY, None, None);
                     self.copied.set(true);
@@ -821,6 +817,11 @@ impl App {
         }
         let key = VIRTUAL_KEY(msg.wParam.0 as u16);
         let ctrl = key_down(VK_CONTROL);
+        let fields = [self.edit, self.filter.edit, self.jump.field()];
+        if key == VK_BACK && ctrl && !msg.hwnd.is_invalid() && fields.contains(&msg.hwnd) {
+            erase_word(msg.hwnd);
+            return true;
+        }
         if self.list().editing()
             && msg.hwnd == self.list().hwnd
             && let Some(used) =
@@ -850,8 +851,7 @@ impl App {
         } else if ctrl && !alt && key == VK_N && !key_down(VK_SHIFT) {
             self.new_window();
         } else if ctrl && key == VK_L || alt && key == VK_D || key == VK_F4 && !alt && !ctrl {
-            focus(self.edit);
-            select_all(self.edit);
+            self.type_address();
         } else if msg.hwnd == self.edit && !alt {
             match key {
                 VK_RETURN => {
@@ -941,6 +941,29 @@ impl App {
     }
     // Opens what is selected in the list. Programs start on their own thread,
     // so a slow one never freezes the window.
+    fn pin(&self, path: &str) {
+        match places::toggle(path) {
+            Ok(paths) => {
+                self.sidebar.update_favorites(paths);
+                self.address();
+                self.focus_list();
+            }
+            Err(e) => unsafe {
+                MessageBoxW(
+                    Some(self.hwnd),
+                    &HSTRING::from(disk::plain(&e)),
+                    w!("Nie zapisano ulubionych"),
+                    MB_ICONWARNING,
+                );
+            },
+        }
+    }
+    // Folders in tabs behind this one, in their order.
+    fn open_behind(&self, paths: &[&String]) {
+        for path in paths.iter().rev() {
+            self.open_tab(path, false);
+        }
+    }
     fn agrees(&self, count: usize) -> bool {
         let question = format!("Otworzyć wszystkie zaznaczone elementy ({count})?");
         let answer = unsafe {
@@ -962,9 +985,8 @@ impl App {
         if chosen.len() > MANY && !self.agrees(chosen.len()) {
             return;
         }
-        for (path, _) in chosen.iter().filter(|(_, folder)| *folder) {
-            self.open_tab(path, false);
-        }
+        let folders = chosen.iter().filter(|(_, folder)| *folder);
+        self.open_behind(&folders.map(|(path, _)| path).collect::<Vec<_>>());
         for (path, _) in chosen.into_iter().filter(|(_, folder)| !folder) {
             self.recorder.later(&path);
             let window = self.hwnd.0 as usize;
@@ -1008,7 +1030,8 @@ impl App {
             MessageBoxW(
                 Some(self.hwnd),
                 &HSTRING::from(format!(
-                    "Nie udało się otworzyć folderu:\n{path}\n\n{error}"
+                    "Nie udało się otworzyć folderu:\n{path}\n\n{}",
+                    disk::plain(&error)
                 )),
                 w!("Pliki"),
                 MB_OK | MB_ICONWARNING,
@@ -1218,26 +1241,70 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         y: (lp.0 >> 16) as i16 as i32,
                     };
                     if PtInRect(&app.areas().address, point).as_bool() {
-                        focus(app.edit);
-                        select_all(app.edit);
+                        app.press_address(point);
                     } else {
                         app.press_panes(point);
                     }
                 }
-                WM_MOUSEMOVE => app.drag_border(POINT {
-                    x: lp.0 as i16 as i32,
-                    y: (lp.0 >> 16) as i16 as i32,
-                }),
-                WM_LBUTTONUP | WM_CAPTURECHANGED => app.release_border(),
+                WM_MOUSEMOVE => {
+                    let point = POINT {
+                        x: lp.0 as i16 as i32,
+                        y: (lp.0 >> 16) as i16 as i32,
+                    };
+                    app.drag_border(point);
+                    app.point_crumb(Some(point));
+                }
+                WM_MOUSELEAVE => app.point_crumb(None),
+                WM_LBUTTONUP | WM_CAPTURECHANGED => {
+                    app.release_border();
+                    if msg == WM_LBUTTONUP {
+                        app.release_address(POINT {
+                            x: lp.0 as i16 as i32,
+                            y: (lp.0 >> 16) as i16 as i32,
+                        });
+                    }
+                }
+                WM_MBUTTONUP => app.open_crumb(
+                    POINT {
+                        x: lp.0 as i16 as i32,
+                        y: (lp.0 >> 16) as i16 as i32,
+                    },
+                    true,
+                ),
+                // Coming back from another program or a message, Windows gives
+                // the keyboard to the window, where it does nothing.
+                WM_ACTIVATE => {
+                    if wp.0 as u32 & 0xffff == WA_INACTIVE {
+                        app.away.set(GetFocus());
+                    }
+                    return DefWindowProcW(hwnd, msg, wp, lp);
+                }
+                WM_SETFOCUS => {
+                    // A part of the window that has just been hidden gives the
+                    // keyboard to the list.
+                    let before = HWND(wp.0 as *mut _);
+                    let own = IsChild(hwnd, before).as_bool();
+                    let last = if own { before } else { app.away.get() };
+                    if IsChild(hwnd, last).as_bool() && IsWindowVisible(last).as_bool() {
+                        focus(last);
+                    } else {
+                        app.focus_list();
+                    }
+                }
+                ADDRESS_LEFT => app.left_address(),
                 WM_SETCURSOR if wp.0 == hwnd.0 as usize && lp.0 as u32 & 0xffff == HTCLIENT => {
-                    let Some(cursor) = app.border_cursor() else {
+                    let typing = || app.over_free_address().then_some(IDC_IBEAM);
+                    let Some(cursor) = app.border_cursor().or_else(typing) else {
                         return DefWindowProcW(hwnd, msg, wp, lp);
                     };
                     SetCursor(LoadCursorW(None, cursor).ok());
                     return LRESULT(1);
                 }
                 WM_COMMAND if matches!((wp.0 >> 16) as u32, EN_SETFOCUS | EN_KILLFOCUS) => {
-                    let _ = InvalidateRect(Some(hwnd), Some(&app.areas().address), false);
+                    app.repaint_address();
+                    if lp.0 == app.edit.0 as isize && (wp.0 >> 16) as u32 == EN_KILLFOCUS {
+                        let _ = PostMessageW(Some(hwnd), ADDRESS_LEFT, WPARAM(0), LPARAM(0));
+                    }
                 }
                 WM_DRAWITEM if (BACK..=panes::FOUR).contains(&wp.0) => {
                     app.draw(&*(lp.0 as *const DRAWITEMSTRUCT));
@@ -1343,6 +1410,42 @@ fn build() -> Result<HWND> {
         app.layout();
         awake::poke(hwnd);
         Ok(hwnd)
+    }
+}
+// Where the word before this place starts, also inside a path.
+fn word_start(text: &[u16], from: usize) -> usize {
+    let gap = |i: &usize| {
+        let unit = char::from_u32(text[i - 1] as u32);
+        unit.is_some_and(|c| !c.is_alphanumeric())
+    };
+    let end = (1..=from).rev().find(|i| !gap(i)).unwrap_or(0);
+    (1..=end).rev().find(gap).unwrap_or(0)
+}
+#[test]
+fn words_end_at_separators() {
+    let start = |text: &str| {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        word_start(&units, units.len())
+    };
+    assert_eq!(start(r"C:\Zdjęcia\Łąka"), 11);
+    assert_eq!(start(r"C:\Zdjęcia\"), 3);
+    assert_eq!((start("dwa słowa"), start(""), start("  ")), (4, 0, 0));
+}
+// The control itself would type a square instead.
+fn erase_word(edit: HWND) {
+    let units: Vec<u16> = text(edit).encode_utf16().collect();
+    let (mut from, mut to) = (0u32, 0u32);
+    unsafe {
+        let ends = (&mut from as *mut u32, &mut to as *mut u32);
+        let (first, last) = (WPARAM(ends.0 as usize), LPARAM(ends.1 as isize));
+        SendMessageW(edit, EM_GETSEL, Some(first), Some(last));
+        if from == to {
+            let start = word_start(&units, (from as usize).min(units.len()));
+            let (start, end) = (WPARAM(start), LPARAM(to as isize));
+            SendMessageW(edit, EM_SETSEL, Some(start), Some(end));
+        }
+        let nothing = LPARAM(w!("").as_ptr() as isize);
+        SendMessageW(edit, EM_REPLACESEL, Some(WPARAM(1)), Some(nothing));
     }
 }
 fn dispatch(msg: &MSG) {

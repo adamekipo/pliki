@@ -496,7 +496,7 @@ fn undo(hwnd: HWND, mut record: Record, ticket: usize) -> Done {
 }
 
 fn take_back(hwnd: HWND, steps: &[Step]) -> Result<()> {
-    let failed = |e: std::io::Error| Error::new(E_FAIL, e.to_string());
+    let failed = |e: std::io::Error| Error::new(E_FAIL, crate::disk::plain(&e));
     let mut created = Vec::new();
     let mut moves = None;
     let mut trouble = None;
@@ -562,7 +562,7 @@ fn move_back(hwnd: HWND, steps: &[Step]) -> Result<HashSet<String>> {
         let Some(dir) = Path::new(old).parent().and_then(Path::to_str) else {
             continue;
         };
-        std::fs::create_dir_all(dir).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+        std::fs::create_dir_all(dir).map_err(|e| Error::new(E_FAIL, crate::disk::plain(&e)))?;
         if copy::rename(new, old) {
             dirs.extend(copy::parents(&[old.clone(), new.clone()]));
             back.insert(new.clone());
@@ -591,7 +591,7 @@ fn move_back(hwnd: HWND, steps: &[Step]) -> Result<HashSet<String>> {
 // The Recycle Bin of a drive is a folder on it, so this is a plain rename.
 fn restore(old: &str, bin: &str) -> Result<()> {
     if let Some(dir) = Path::new(old).parent() {
-        std::fs::create_dir_all(dir).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+        std::fs::create_dir_all(dir).map_err(|e| Error::new(E_FAIL, crate::disk::plain(&e)))?;
     }
     let (from, to) = (HSTRING::from(bin), HSTRING::from(old));
     unsafe {

@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-25 01:42 +0100 — Claude Opus 5.6
+<!-- session-id: aa21181a-02c0-40e8-bcf4-d99d91d038b4 -->
+- Cel: Kolejna runda tarć i klikalne foldery w adresie
+- Rezultat: Adres pokazuje klikalne foldery. Klawiatura wraca po Alt+Tab i komunikatach. Menu w drzewie, pamięć szerokości kolumn, Ctrl+Backspace, Ctrl+Enter dla kilku folderów, sygnał przy niedozwolonym znaku w nazwie. Nowe ekrany i opis w README, wydanie 0.13.4.
+- Zmiany: src/crumbs.rs, src/main.rs, src/menu.rs, src/sidebar.rs, src/list.rs, src/place.rs, src/disk.rs, src/jump.rs, src/smoke/habits.rs, docs/prototyp.md
+- Weryfikacja: check.ps1 kod 0 (33 testy), testy okna i pomiar speed
+- Otwarte / następny krok: Sprawdzenie na żywej myszy i klawiaturze
+
 ## 2026-12-25 01:17 +0100 — Claude Opus 5.6
 <!-- session-id: aa21181a-02c0-40e8-bcf4-d99d91d038b3 -->
 - Cel: Kolejne rundy szukania i usuwania tarć, szerokość drzewa, wydanie i instalacja 0.13.3

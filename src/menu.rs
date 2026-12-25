@@ -275,7 +275,8 @@ pub(crate) fn new_folder(base: &Path) -> std::io::Result<PathBuf> {
 }
 
 fn create(app: &App, dir: &str) -> Result<()> {
-    let path = new_folder(Path::new(dir)).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+    let path =
+        new_folder(Path::new(dir)).map_err(|e| Error::new(E_FAIL, crate::disk::plain(&e)))?;
     app.jobs.remember(Record {
         label: "tworzenie folderu",
         steps: vec![Step::Created(path.to_string_lossy().into_owned())],
@@ -318,7 +319,7 @@ fn archive(paths: &[String], add: bool) -> Result<()> {
     }
     launch
         .spawn()
-        .map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+        .map_err(|e| Error::new(E_FAIL, crate::disk::plain(&e)))?;
     Ok(())
 }
 
@@ -340,14 +341,20 @@ pub(crate) fn execute(app: &App, id: usize) -> Result<()> {
         UNDO => undo(app),
         CREATE if real => create(app, &dir)?,
         SHOW_HIDDEN => {
-            places::show_hidden().map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+            places::show_hidden().map_err(|e| Error::new(E_FAIL, crate::disk::plain(&e)))?;
             list.refresh();
         }
         _ if paths.is_empty() => {}
-        NEW_TAB => app.open_tab(&paths[0], true),
+        NEW_TAB => {
+            if paths.len() > crate::MANY && !app.agrees(paths.len()) {
+                return Ok(());
+            }
+            app.open_behind(&paths[1..].iter().collect::<Vec<_>>());
+            app.open_tab(&paths[0], true);
+        }
         OPEN => app.open_files(),
         HIDE => {
-            places::hide(&paths).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+            places::hide(&paths).map_err(|e| Error::new(E_FAIL, crate::disk::plain(&e)))?;
             list.refresh();
         }
         COPY => {
@@ -471,7 +478,13 @@ pub fn shortcut(app: &App, key: VIRTUAL_KEY, ctrl: bool, shift: bool, alt: bool)
         VK_DELETE => RECYCLE,
         VK_F2 => RENAME,
         VK_RETURN if alt => PROPERTIES,
-        VK_RETURN if ctrl && matches!(&app.list().selected()[..], [(_, true)]) => NEW_TAB,
+        VK_RETURN if ctrl => {
+            let chosen = app.list().selected();
+            if chosen.is_empty() || chosen.iter().any(|(_, folder)| !folder) {
+                return false;
+            }
+            NEW_TAB
+        }
         _ => return false,
     };
     run(app, id);
@@ -540,6 +553,53 @@ fn popup(app: &App, lp: LPARAM) -> Result<()> {
         execute(app, id)?;
     }
     Ok(())
+}
+
+// The menu of a folder in the tree.
+pub(crate) fn branch_lines(app: &App, path: &str) -> Vec<(usize, &'static str)> {
+    let mut lines = vec![(NEW_TAB, "Otwórz w nowej karcie")];
+    if Path::new(path).is_absolute() {
+        let pinned = app.sidebar.pinned(path);
+        lines.extend([
+            (
+                crate::PIN,
+                if pinned {
+                    "Usuń z ulubionych"
+                } else {
+                    "Dodaj do ulubionych"
+                },
+            ),
+            (COPY_PATH, "Kopiuj ścieżkę"),
+            (0, ""),
+            (PROPERTIES, "Właściwości"),
+        ]);
+    }
+    lines
+}
+pub(crate) fn branch_run(app: &App, path: &str, id: usize) -> Result<()> {
+    match id {
+        NEW_TAB => app.open_tab(path, true),
+        crate::PIN => app.pin(path),
+        COPY_PATH => copy_text(app.hwnd, path)?,
+        PROPERTIES => {
+            let menu = shell::menu(&[path.to_string()])?;
+            shell::invoke(&menu, s!("properties"), app.hwnd)?
+        }
+        _ => {}
+    }
+    Ok(())
+}
+pub fn branch(app: &App, path: &str, point: POINT) {
+    let show = || -> Result<()> {
+        let menu = Popup(unsafe { CreatePopupMenu()? });
+        for (id, name) in branch_lines(app, path) {
+            menu.line(id, name)?;
+        }
+        branch_run(app, path, track(menu.0, point, app.hwnd))
+    };
+    if let Err(e) = show() {
+        report(app.hwnd, e);
+    }
 }
 
 // The number of panes chosen in a menu, or zero.

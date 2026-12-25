@@ -4,7 +4,7 @@ Ostatnia aktualizacja: 2026-12-24
 
 ## Potwierdzony stack produktu
 
-- Rust 2024, Windows 10 x64 MSVC. Pakiet Cargo `explorer-rust` 0.13.3, profil release z thin LTO, kompilacja pod procesory z AVX2 (`target-cpu=x86-64-v3` w `.cargo/config.toml`). Zobacz `Cargo.toml`, `Cargo.lock`.
+- Rust 2024, Windows 10 x64 MSVC. Pakiet Cargo `explorer-rust` 0.13.4, profil release z thin LTO, kompilacja pod procesory z AVX2 (`target-cpu=x86-64-v3` w `.cargo/config.toml`). Zobacz `Cargo.toml`, `Cargo.lock`.
 - `src/menu.rs` obsługuje WM_CONTEXTMENU przez SetWindowSubclass, buduje menu Win32 i wywołuje operacje powłoki na żądanie. Opcjonalne programy 7-Zip `7zFM.exe` i `7zG.exe` wykryto w `C:\Program Files\7-Zip`. `src/sidebar.rs` i `src/sidebar/tree.rs` to własne okno drzewa (klasa `PlikiDrzewo`), bez TreeView: gałęzie czytają wątki, rysowane są tylko widoczne wiersze.
 - Własne ulubione i historia w JSON przez serde_json, skróty Windows przez IShellLinkW. Obsługuje je `src/places.rs`.
 - Panele: `src/panes.rs` trzyma do czterech list obok siebie, każda z własnymi wątkami i komunikatami. `App::list()` oddaje aktywną, `App::lists()` wszystkie. Układ zapisuje `panes.json`.

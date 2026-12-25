@@ -1,11 +1,15 @@
 // Where the window stood last time, and how wide the tree is.
 use crate::{CLASS, client, places};
-use std::cell::Cell;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+};
 use windows::Win32::{
     Foundation::*, Graphics::Gdi::*, UI::HiDpi::GetDpiForWindow, UI::WindowsAndMessaging::*,
 };
 
 pub const FILE: &str = "window.json";
+pub const COLUMNS: &str = "columns.json";
 const USUAL: i32 = 256;
 const NARROWEST: i32 = 180;
 // What the toolbar needs beside the tree.
@@ -16,6 +20,8 @@ type Saved = ([i32; 4], bool, i32);
 
 thread_local! {
     static SIDE: Cell<i32> = const { Cell::new(USUAL) };
+    // Widths set by hand, at the usual scale, and whether they are new.
+    static WIDTHS: RefCell<(HashMap<usize, i32>, bool)> = RefCell::default();
 }
 
 fn width(wanted: i32, room: i32) -> i32 {
@@ -36,7 +42,24 @@ pub fn set_side(hwnd: HWND, dpi: i32, at: i32) -> bool {
     side(hwnd, dpi) != before
 }
 
+pub fn column(index: usize) -> Option<i32> {
+    WIDTHS.with_borrow(|widths| widths.0.get(&index).copied())
+}
+pub fn set_column(index: usize, width: i32) {
+    WIDTHS.with_borrow_mut(|widths| {
+        widths.0.insert(index, width.clamp(20, 2000));
+        widths.1 = true;
+    });
+}
+
 pub fn save(hwnd: HWND) {
+    WIDTHS.with_borrow_mut(|(widths, new)| {
+        if std::mem::take(new)
+            && let Ok(bytes) = serde_json::to_vec(widths)
+        {
+            let _ = places::save(COLUMNS, &bytes);
+        }
+    });
     let mut now = WINDOWPLACEMENT {
         length: size_of::<WINDOWPLACEMENT>() as u32,
         ..Default::default()
@@ -69,6 +92,8 @@ fn beside_others(hwnd: HWND) -> bool {
 
 // Puts the window, still hidden, where it was. Tells how to show it.
 pub fn restore(hwnd: HWND) -> SHOW_WINDOW_CMD {
+    let widths = serde_json::from_slice(&places::load(COLUMNS)).unwrap_or_default();
+    WIDTHS.set((widths, false));
     let Ok((at, full, side)) = serde_json::from_slice::<Saved>(&places::load(FILE)) else {
         return SW_SHOWNORMAL;
     };

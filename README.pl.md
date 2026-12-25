@@ -1,12 +1,12 @@
 # Pliki
 
-Szybki eksplorator plików dla Windows, napisany w Rust. Jeden plik 1,5 MB, bez uprawnień administratora i bez łączenia się z internetem.
+Szybki eksplorator plików dla Windows, napisany w Rust. Jeden plik 1,6 MB, bez uprawnień administratora i bez łączenia się z internetem.
 
 ### [⬇ Pobierz instalator dla Windows (64-bit)](https://github.com/adamekipo/pliki/releases/latest/download/Pliki-instalator-x64.exe)
 
 [English description](README.md)
 
-![Pliki z kartami, drzewem folderów i miniaturami](docs/obrazy/okno.png)
+![Pliki z kartami, klikalnymi folderami w adresie, drzewem i miniaturami](docs/obrazy/okno.png)
 
 ## Film, 90 sekund
 
@@ -52,13 +52,27 @@ U Ciebie czasy będą inne. Zależą od dysku, liczby plików i programu antywir
 | Okienko podglądu zależy od zainstalowanych programów | Spacja pokazuje zdjęcia, filmy, PDF, Markdown i tekst w dużym oknie. Strzałki przechodzą do następnego pliku |
 | Szukanie przegląda też wszystkie podfoldery | Ctrl+F zawęża otwarty folder w trakcie pisania |
 | Foldery nadrzędne znikają z drzewa przy przewijaniu | Foldery nadrzędne zostają na górze drzewa, na jeden klik |
+| Środkowy przycisk myszy na folderze otwiera nowe okno | Otwiera kartę w tle, także z drzewa i z paska adresu |
 | Rozmiar folderu jest we Właściwościach, po jednym | Ctrl+Shift+S liczy wszystkie i układa od największego |
 | Menu rośnie z każdym zainstalowanym programem | Krótkie menu z operacjami na plikach. Shift + prawy przycisk otwiera menu Windows |
-| Konsola w folderze wymaga kilku kliknięć | Jeden przycisk otwiera PowerShell, drugi Claude Code |
+| Konsola w folderze wymaga kilku kliknięć | Jeden przycisk otwiera PowerShell, drugi otwiera folder w Claude, Codex albo Antigravity |
+
+![Ctrl+P znajduje foldery po kilku literach nazwy](docs/obrazy/szukanie.png)
+
+### Na co dzień
+
+- **Adres:** kliknij dowolny folder ścieżki, żeby do niego przejść. Kliknij obok albo naciśnij Ctrl+L, żeby wpisać adres. Działają też ścieżki plików i nazwy typu `%APPDATA%`.
+- **Rozmiar ikon:** Ctrl z kółkiem myszy zmienia go od szczegółów do 256 px. Każdy folder pamięta swój rozmiar i sortowanie.
+- **Układ:** krawędzie drzewa, paneli i kolumn można przeciągać. Pliki pamiętają szerokości oraz rozmiar i położenie okna.
+- **Zmiana nazwy:** Tab zapisuje nazwę i przechodzi do następnego pliku.
+- **Klawiatura:** Tab przechodzi po panelach i drzewie. Ctrl+Enter otwiera zaznaczone foldery w kartach.
+- **Po operacji:** po usunięciu pliku klawiatura zostaje przy następnym. Wklejone pliki są zaznaczone.
 
 Kopiowanie, wycinanie, wklejanie, przeciąganie, zmiana nazwy pod F2, cofanie pod Ctrl+Z, Kosz, ostatnie pliki i częste foldery działają tak, jak znasz to z Windows. Pliki możesz też upuścić na kartę albo na folder w drzewie.
 
 ![Cztery foldery w jednym oknie](docs/obrazy/panele.png)
+
+![Wybór programu AI, w którym otworzy się folder](docs/obrazy/programy.png)
 
 ![Zdjęcie, film, Markdown i PDF otwarte spacją](docs/obrazy/podglady.png)
 

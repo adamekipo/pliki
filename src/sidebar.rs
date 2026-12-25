@@ -441,6 +441,24 @@ impl Sidebar {
             arrow,
         })
     }
+    fn path_at(&self, point: POINT) -> Option<String> {
+        let spot = self.spot(point)?;
+        let path = self.tree.borrow().nodes[spot.id].path.clone();
+        (!path.is_empty()).then_some(path)
+    }
+    // The chosen row, for a menu asked for with the keyboard.
+    fn caret_point(&self) -> POINT {
+        if let Some(id) = self.tree.borrow().caret {
+            self.choose(id);
+        }
+        let tree = self.tree.borrow();
+        let row = tree.caret.and_then(|id| tree.row_of(id)).unwrap_or(0);
+        let place = row.saturating_sub(tree.top) as i32;
+        POINT {
+            x: self.px(40),
+            y: place * self.height() + self.height() / 2,
+        }
+    }
     // The folder under dragged files. Without a point the mark goes away.
     pub fn drag_over(&self, point: Option<POINT>) -> Option<String> {
         let Some(point) = point else {
@@ -792,11 +810,7 @@ extern "system" fn tree_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
         }
         // Opens the folder in a tab behind, like on the list.
         WM_MBUTTONUP => {
-            let path = bar.spot(point).map(|spot| {
-                let tree = bar.tree.borrow();
-                tree.nodes[spot.id].path.clone()
-            });
-            if let Some(path) = path.filter(|path| !path.is_empty()) {
+            if let Some(path) = bar.path_at(point) {
                 app.open_tab(&path, false);
             }
         }
@@ -835,6 +849,25 @@ extern "system" fn tree_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 _ => top,
             };
             bar.scroll(to);
+        }
+        WM_CONTEXTMENU => {
+            let mut at = POINT {
+                x: lp.0 as i16 as i32,
+                y: (lp.0 >> 16) as i16 as i32,
+            };
+            unsafe {
+                if lp.0 == -1 {
+                    at = bar.caret_point();
+                } else {
+                    let _ = ScreenToClient(hwnd, &mut at);
+                }
+            }
+            if let Some(path) = bar.path_at(at) {
+                unsafe {
+                    let _ = ClientToScreen(hwnd, &mut at);
+                }
+                crate::menu::branch(&app, &path, at);
+            }
         }
         WM_KEYDOWN if bar.press_key(VIRTUAL_KEY(wp.0 as u16)) => {}
         WM_CHAR => bar.type_in(wp.0 as u32),

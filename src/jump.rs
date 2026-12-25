@@ -37,6 +37,11 @@ pub struct Jump {
     early: Cell<bool>,
 }
 
+impl Jump {
+    pub fn field(&self) -> HWND {
+        self.edit.get()
+    }
+}
 impl App {
     pub fn show_jump(&self) {
         if self.jump.window.get().is_invalid()

@@ -446,6 +446,13 @@ impl List {
                 let unit = wp.0 as u16;
                 // Shortcuts come here too, as characters below a space.
                 if unit >= 32 && unit != 127 {
+                    if forbidden(unit) {
+                        unsafe {
+                            let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(
+                                MB_ICONWARNING,
+                            );
+                        }
+                    }
                     self.change(|field| !forbidden(unit) && field.put(&[unit]));
                 }
             }
