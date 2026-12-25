@@ -28,18 +28,18 @@ Pliki 0.13.4 and Windows Explorer on the same laptop with the same folders, meas
 
 | Task | Windows Explorer | Pliki |
 |---|---|---|
-| Copy a folder with 5,000 documents (205 MB) | 34 s | **2.4 s** |
-| Move 5,000 files to another folder | 52 s | **3.8 s** |
-| Open a folder with 5,000 files | 0.41 s | **0.06 s** |
-| Open a folder with 9,000 folders | 0.32 s | **0.05 s** |
-| Fill the screen with thumbnails of 12-megapixel photos | 2.3 s | **0.49 s** |
-| Open a new window in a folder with 5,000 files | 1.5 s | **0.30 s** |
+| Copy a folder with 5,000 documents (205 MB) | 34 s | **2.2 s** |
+| Move 5,000 files to another folder | 50 s | **3.7 s** |
+| Open a folder with 5,000 files | 0.37 s | **0.05 s** |
+| Open a folder with 9,000 folders | 0.31 s | **0.05 s** |
+| Fill the screen with thumbnails of 12-megapixel photos | 2.2 s | **0.45 s** |
+| Open a new window in a folder with 5,000 files | 1.4 s | **0.29 s** |
 
 ![Bar chart of the same six results](docs/obrazy/porownanie.png)
 
 These are screenshots from the measurements. Each column shows both programs at the same moment after the command.
 
-![Opening a folder with photos: Pliki shows all thumbnails after 0.5 s, Windows Explorer after 2.4 s](docs/obrazy/pomiar-zdjecia.png)
+![Opening a folder with photos: Pliki shows all thumbnails after 0.5 s, Windows Explorer after 2.3 s](docs/obrazy/pomiar-zdjecia.png)
 
 ![Opening 5,000 files: Pliki shows the list after 0.06 s, Windows Explorer after 0.4 s](docs/obrazy/pomiar-folder.png)
 
@@ -49,7 +49,7 @@ These are screenshots from the measurements. Each column shows both programs at 
 - **Conditions:** the same laptop with Windows 10, Microsoft Defender on for both programs.
 - **Opening and thumbnails:** a separate program sent the command, read the screen up to 60 times a second and noted when the picture stopped changing.
 - **Copying and moving:** the time from Ctrl+V until the last file was in the target folder. Nothing was recorded on screen, because recording slows Windows Explorer down.
-- **Order:** when opening folders, photos and windows, the two programs took turns. Copying and moving ran in two series, first Pliki, then Windows Explorer.
+- **Order:** the two programs took turns, so neither always had the warm disk cache.
 - **Photos:** each run got a new folder with 120 photos, so no thumbnails were stored from an earlier run.
 - **Moving:** both folders were on the same drive.
 

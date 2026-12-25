@@ -20,18 +20,18 @@ Pliki 0.13.4 i Eksplorator Windows na tym samym laptopie i tych samych folderach
 
 | Zadanie | Eksplorator Windows | Pliki |
 |---|---|---|
-| Skopiowanie folderu z 5000 dokumentów (205 MB) | 34 s | **2,4 s** |
-| Przeniesienie 5000 plików do innego folderu | 52 s | **3,8 s** |
-| Otwarcie folderu z 5000 plików | 0,41 s | **0,06 s** |
-| Otwarcie folderu z 9000 folderów | 0,32 s | **0,05 s** |
-| Wypełnienie ekranu miniaturami zdjęć 12 Mpix | 2,3 s | **0,49 s** |
-| Nowe okno w folderze z 5000 plików | 1,5 s | **0,30 s** |
+| Skopiowanie folderu z 5000 dokumentów (205 MB) | 34 s | **2,2 s** |
+| Przeniesienie 5000 plików do innego folderu | 50 s | **3,7 s** |
+| Otwarcie folderu z 5000 plików | 0,37 s | **0,05 s** |
+| Otwarcie folderu z 9000 folderów | 0,31 s | **0,05 s** |
+| Wypełnienie ekranu miniaturami zdjęć 12 Mpix | 2,2 s | **0,45 s** |
+| Nowe okno w folderze z 5000 plików | 1,4 s | **0,29 s** |
 
 ![Wykres słupkowy tych sześciu wyników](docs/obrazy/porownanie.pl.png)
 
 To zrzuty ekranu z pomiarów. Każda kolumna pokazuje oba programy w tej samej chwili po wysłaniu polecenia.
 
-![Otwarcie folderu ze zdjęciami: Pliki pokazują wszystkie miniatury po 0,5 s, Eksplorator Windows po 2,4 s](docs/obrazy/pomiar-zdjecia.pl.png)
+![Otwarcie folderu ze zdjęciami: Pliki pokazują wszystkie miniatury po 0,5 s, Eksplorator Windows po 2,3 s](docs/obrazy/pomiar-zdjecia.pl.png)
 
 ![Otwarcie 5000 plików: Pliki pokazują listę po 0,06 s, Eksplorator Windows po 0,4 s](docs/obrazy/pomiar-folder.pl.png)
 
@@ -41,7 +41,7 @@ To zrzuty ekranu z pomiarów. Każda kolumna pokazuje oba programy w tej samej c
 - **Warunki:** ten sam laptop z Windows 10, Microsoft Defender włączony dla obu programów.
 - **Otwieranie i miniatury:** osobny program wysyłał polecenie, odczytywał ekran do 60 razy na sekundę i zapisywał, kiedy obraz przestał się zmieniać.
 - **Kopiowanie i przenoszenie:** czas od Ctrl+V do chwili, gdy ostatni plik był w folderze docelowym. Bez nagrywania ekranu, bo nagrywanie spowalnia Eksplorator.
-- **Kolejność:** foldery, zdjęcia i okna programy otwierały na zmianę. Kopiowanie i przenoszenie szło dwiema seriami, najpierw Pliki, potem Eksplorator.
+- **Kolejność:** programy działały na zmianę, żeby żaden nie miał zawsze rozgrzanej pamięci dysku.
 - **Zdjęcia:** każda próba dostała nowy folder ze 120 zdjęciami, więc żadne miniatury nie były zapisane wcześniej.
 - **Przenoszenie:** oba foldery leżały na tym samym dysku.
 

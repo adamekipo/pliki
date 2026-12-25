@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-25 02:48 +0100 — Claude
+<!-- session-id: d0bd4487-68b8-4327-8b20-c01d178a6da4 -->
+- Cel: Poprawić pomiary zakłócone poleceniem działającym w tle
+- Rezultat: Pełna seria powtórzona na wolnym dysku, programy na zmianę. Kopiowanie 5000 dokumentów 33,6 → 2,19 s, przeniesienie 50,2 → 3,74 s, pozostałe czasy jak w 0.10.0. Liczby z poprzedniego wpisu są nieaktualne
+- Zmiany: README.md, README.pl.md, wykresy i zrzuty w docs/obrazy, PROJECT_STATE.md, opis repozytorium
+- Weryfikacja: Mediany 3–6 prób, obrazy obejrzane, pliki na GitHubie zgodne z lokalnymi. Kod bez zmian
+- Otwarte / następny krok: Kopiowanie i przenoszenie trwa ok. 0,2–0,35 s dłużej niż w 0.10.0, przyczyna niezbadana
+
 ## 2026-12-25 02:27 +0100 — Claude
 <!-- session-id: aa21181a-02c0-40e8-bcf4-d99d91d038b5 -->
 - Cel: Zestawić zapisane pomiary Eksploratora z dzisiejszą szybkością i odświeżyć opisy w repozytorium
