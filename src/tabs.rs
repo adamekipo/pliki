@@ -116,6 +116,10 @@ impl App {
             .unwrap_or_default()
     }
     #[cfg(test)]
+    pub fn tab_count(&self) -> usize {
+        self.tabs.all.borrow().len()
+    }
+    #[cfg(test)]
     pub fn tab_point(&self, index: usize, cross: bool) -> (HWND, LPARAM) {
         let (tabs, plus) = self.tab_places();
         let area = match tabs.get(index) {
@@ -161,6 +165,7 @@ impl App {
         self.repaint_tabs();
     }
     pub fn save_tabs(&self) {
+        crate::looks::save();
         let paths = self.tab_paths();
         // A folder shown for a moment must not replace the set of projects.
         if self.tabs.guest.get() && paths.len() < 2 {
@@ -317,6 +322,10 @@ impl App {
     }
     // Whether the key was used up, or nothing when it is for others.
     pub fn tab_key(&self, key: VIRTUAL_KEY, ctrl: bool, alt: bool) -> Option<bool> {
+        if ctrl && alt && matches!(key, VK_1 | VK_2 | VK_3 | VK_4) {
+            self.show_panes(key.0 as usize - 0x30);
+            return Some(true);
+        }
         // Both together are the right Alt, which writes Polish letters.
         if !ctrl || alt {
             return None;
@@ -336,7 +345,7 @@ impl App {
             VK_TAB => self.show_tab((current + 1) % count),
             VK_9 => self.show_tab(count - 1),
             VIRTUAL_KEY(n @ 0x31..=0x38) if !shift => self.show_tab(n as usize - 0x31),
-            VIRTUAL_KEY(n @ 0x31..=0x34) if shift => self.show_panes(n as usize - 0x30),
+            _ if shift => return self.zoom_key(key),
             _ => return None,
         }
         Some(true)

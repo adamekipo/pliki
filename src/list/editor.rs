@@ -147,6 +147,18 @@ impl List {
         });
         self.settle();
     }
+    // Keeps this name and goes on to the file below or above.
+    fn rename_beside(&self, down: bool) {
+        let Some(index) = self.edit.borrow().as_ref().map(|edit| edit.index) else {
+            return;
+        };
+        self.end_edit(true);
+        let index = if down { index + 1 } else { index - 1 };
+        if self.at(index).is_some() {
+            self.select_only(index);
+            self.rename();
+        }
+    }
     // Closes the field. The new name counts unless it was given up.
     pub fn end_edit(&self, keep: bool) {
         let Some(edit) = self.edit.take() else {
@@ -349,7 +361,8 @@ impl List {
             return Some(false);
         }
         match key {
-            VK_RETURN | VK_TAB => self.end_edit(true),
+            VK_RETURN => self.end_edit(true),
+            VK_TAB => self.rename_beside(!shift),
             VK_ESCAPE => self.end_edit(false),
             VK_LEFT | VK_RIGHT if !alt => self.change(|field| {
                 let right = key == VK_RIGHT;

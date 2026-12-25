@@ -10,8 +10,10 @@ mod icons;
 mod jobs;
 mod jump;
 mod list;
+mod looks;
 mod menu;
 mod panes;
+mod place;
 mod places;
 mod preview;
 mod setup;
@@ -24,6 +26,7 @@ mod tabs;
 mod theme;
 mod watch;
 mod work;
+mod zoom;
 
 use disk::{PC, RECENT};
 use list::How;
@@ -50,8 +53,6 @@ const UP: usize = 103;
 const COPY: usize = 104;
 const DETAILS: usize = 105;
 const TILES: usize = 106;
-const LESS: usize = 107;
-const MORE: usize = 108;
 const PIN: usize = 109;
 const AGENTS: usize = 116;
 const CREATE: usize = 117;
@@ -67,35 +68,36 @@ const OPEN_PATH: u32 = WM_APP + 8;
 const BUTTONS: &[(usize, &str, &str)] = &[
     (BACK, "\u{e72b}", "Wstecz (Alt+←)"),
     (NEXT, "\u{e72a}", "Dalej (Alt+→)"),
-    (filter::BUTTON, "\u{e71c}", "Filtruj ten folder (Ctrl+F)"),
     (UP, "\u{e74a}", "Folder wyżej (Alt+↑)"),
-    (CONSOLE, "\u{e756}", "Otwórz tu PowerShell"),
-    (AGENTS, "\u{e99a}", "Otwórz folder w programie z AI"),
-    (CREATE, "\u{e8f4}", "Nowy folder (Ctrl+Shift+N)"),
     (COPY, "\u{e8c8}", "Kopiuj ścieżkę"),
+    (filter::BUTTON, "\u{e71c}", "Filtruj ten folder (Ctrl+F)"),
     (PIN, "\u{e734}", "Dodaj do ulubionych"),
-    (DETAILS, "\u{e8fd}", "Szczegóły"),
+    (AGENTS, "\u{e99a}", "Otwórz folder w programie z AI"),
+    (CONSOLE, "\u{e756}", "Otwórz tu PowerShell"),
+    (CREATE, "\u{e8f4}", "Nowy folder (Ctrl+Shift+N)"),
+    (DETAILS, "\u{e8fd}", "Szczegóły (Ctrl+Shift+6)"),
     (jump::BUTTON, "\u{e721}", "Skocz do folderu (Ctrl+P)"),
-    (TILES, "\u{eca5}", "Miniatury"),
-    (LESS, "\u{e71f}", "Mniejsze miniatury"),
-    (MORE, "\u{e8a3}", "Większe miniatury"),
+    (
+        TILES,
+        "\u{eca5}",
+        "Miniatury (Ctrl+Shift+2, rozmiar: Ctrl+kółko)",
+    ),
     (MINIMIZE, "\u{e921}", "Minimalizuj"),
     (MAXIMIZE, "\u{e922}", "Maksymalizuj"),
     (CLOSE, "\u{e8bb}", "Zamknij"),
-    (panes::ONE, "", "Jedna kolumna (Ctrl+Shift+1)"),
-    (panes::ONE + 1, "", "Dwie kolumny (Ctrl+Shift+2)"),
-    (panes::ONE + 2, "", "Trzy kolumny (Ctrl+Shift+3)"),
-    (panes::FOUR, "", "Cztery kafle (Ctrl+Shift+4)"),
+    (panes::ONE, "", "Jedna kolumna (Ctrl+Alt+1)"),
+    (panes::ONE + 1, "", "Dwie kolumny (Ctrl+Alt+2)"),
+    (panes::ONE + 2, "", "Trzy kolumny (Ctrl+Alt+3)"),
+    (panes::FOUR, "", "Cztery kafle (Ctrl+Alt+4)"),
 ];
 // Those inside the address field, in their order on screen.
-fn address_buttons() -> impl Iterator<Item = usize> {
-    let elsewhere = |id: &usize| matches!(*id, BACK..=UP | DETAILS..=MORE | CREATE | jump::BUTTON..=CLOSE | panes::ONE..);
-    let all = BUTTONS.iter().map(|(id, ..)| *id);
-    all.filter(move |id| !elsewhere(id))
-}
-const SIDE_WIDTH: i32 = 256;
+const INSIDE: [usize; 3] = [COPY, filter::BUTTON, PIN];
+// Other programs that open the current folder.
+const PROGRAMS: [usize; 2] = [AGENTS, CONSOLE];
 const TITLE_HEIGHT: i32 = 50;
 const CARD_TOP: i32 = 100;
+// Opening more things at once by mistake would flood the screen.
+const MANY: usize = 15;
 const CARD_MARGIN: i32 = 12;
 const CARD_RADIUS: i32 = 10;
 const TREE_OPEN: u32 = WM_APP + 3;
@@ -134,6 +136,7 @@ struct App {
 }
 
 struct Areas {
+    programs: RECT,
     card: RECT,
     side: RECT,
     title: RECT,
@@ -141,7 +144,6 @@ struct Areas {
     create: RECT,
     panes: RECT,
     view: RECT,
-    size: RECT,
 }
 
 fn tool(hwnd: HWND, button: HWND, text: &HSTRING) -> TTTOOLINFOW {
@@ -326,7 +328,7 @@ impl App {
         let all = client(hwnd);
         let margin = CARD_MARGIN * dpi / 96;
         RECT {
-            left: SIDE_WIDTH * dpi / 96,
+            left: place::side(hwnd, dpi),
             top: CARD_TOP * dpi / 96,
             right: all.right - margin,
             bottom: all.bottom - margin,
@@ -338,24 +340,20 @@ impl App {
     }
     fn areas(&self) -> Areas {
         let all = client(self.hwnd);
-        let side = self.px(SIDE_WIDTH);
+        let side = place::side(self.hwnd, self.dpi);
         let rect = |left, top, right, bottom| RECT {
             left,
             top: self.px(top),
             right,
             bottom: self.px(bottom),
         };
-        let size = rect(
-            all.right - self.px(CARD_MARGIN + 74),
-            54,
-            all.right - self.px(CARD_MARGIN),
-            88,
-        );
-        let view = rect(size.left - self.px(8 + 82), 54, size.left - self.px(8), 88);
+        let edge = all.right - self.px(CARD_MARGIN);
+        let view = rect(edge - self.px(82), 54, edge, 88);
         let gap = self.px(8);
         let width = self.px(if self.all_pane_buttons() { 142 } else { 42 });
         let panes = rect(view.left - gap - width, 54, view.left - gap, 88);
         let create = rect(panes.left - gap - self.px(42), 54, panes.left - gap, 88);
+        let programs = rect(create.left - gap - self.px(74), 54, create.left - gap, 88);
         Areas {
             card: Self::card(self.hwnd, self.dpi),
             side: RECT { right: side, ..all },
@@ -365,11 +363,11 @@ impl App {
                 all.right - self.px(3 * 46 + 16),
                 TITLE_HEIGHT,
             ),
-            address: rect(side, 54, create.left - gap, 88),
+            address: rect(side, 54, programs.left - gap, 88),
+            programs,
             create,
             panes,
             view,
-            size,
         }
     }
     fn button(&self, id: usize) -> HWND {
@@ -395,7 +393,6 @@ impl App {
             let x = client(self.hwnd).right - px(46) * (i as i32 + 1);
             place(self.button(id), x, 0, px(46), px(32));
         }
-        let inside: Vec<_> = address_buttons().collect();
         let layouts = panes::ONE..=panes::FOUR;
         let current = panes::ONE + self.pane_count() - 1;
         let (shown, hidden): (Vec<_>, Vec<_>) =
@@ -408,10 +405,10 @@ impl App {
             }
         }
         let layout_width = if shown.len() > 1 { 34 } else { 36 };
-        let tools = px(34 * inside.len() as i32);
+        let tools = px(34 * INSIDE.len() as i32);
         for (group, ids, width) in [
             (a.view, &[DETAILS, TILES][..], 38),
-            (a.size, &[LESS, MORE], 34),
+            (a.programs, &PROGRAMS, 34),
             (a.create, &[CREATE], 36),
             (a.panes, &shown, layout_width),
             (
@@ -419,7 +416,7 @@ impl App {
                     left: a.address.right - tools - px(6),
                     ..a.address
                 },
-                &inside,
+                &INSIDE,
                 34,
             ),
         ] {
@@ -498,11 +495,11 @@ impl App {
             } else {
                 theme::shape(dc, &a.address, radius, theme::PAPER, theme::FROST);
             }
+            theme::shape(dc, &a.programs, radius, theme::PAPER, theme::FROST);
             theme::shape(dc, &a.create, radius, theme::PAPER, theme::FROST);
             theme::shape(dc, &a.panes, radius, theme::PAPER, theme::FROST);
             theme::shape(dc, &a.view, radius, theme::PAPER, theme::FROST);
             self.paint_filter(dc);
-            theme::shape(dc, &a.size, radius, theme::PAPER, theme::FROST);
             let (x, y) = (dirty.left, dirty.top);
             let _ = BitBlt(screen, x, y, w, h, Some(dc), x, y, SRCCOPY);
             SelectObject(dc, old);
@@ -613,12 +610,12 @@ impl App {
         unsafe {
             let _ = SetWindowTextW(self.edit, &HSTRING::from(&path));
             // The page of recent places has one look, as in Windows.
-            for id in [DETAILS, TILES, LESS, MORE] {
+            for id in [DETAILS, TILES] {
                 if let Ok(button) = GetDlgItem(Some(self.hwnd), id as i32) {
                     let _ = EnableWindow(button, path != RECENT);
                 }
             }
-            for id in address_buttons().chain([CREATE]) {
+            for id in INSIDE.into_iter().chain(PROGRAMS).chain([CREATE]) {
                 if let Ok(button) = GetDlgItem(Some(self.hwnd), id as i32) {
                     let enabled = std::path::Path::new(&path).is_absolute();
                     let _ = EnableWindow(button, enabled);
@@ -671,6 +668,7 @@ impl App {
         self.recorder.later(&self.list().path());
         self.hide_preview();
         self.address();
+        self.repaint_views();
         // The first time takes Windows long, so the start does it at the end.
         if unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
             self.focus_list();
@@ -700,13 +698,17 @@ impl App {
         }
         self.sidebar.renew();
         for list in self.lists() {
-            let shown = done.show.as_ref().filter(|path| {
+            let folder = list.path();
+            let inside = |path: &&String| {
                 let parent = std::path::Path::new(path).parent();
-                parent == Some(std::path::Path::new(&list.path()))
-            });
-            match shown {
-                Some(path) => list.want(places::label(path), false),
-                None => list.refresh(),
+                parent == Some(std::path::Path::new(&folder))
+            };
+            let shown = done.show.iter().filter(inside);
+            let shown: Vec<_> = shown.map(|path| places::label(path).to_string()).collect();
+            if shown.is_empty() {
+                list.refresh();
+            } else {
+                list.want(shown, false);
             }
         }
         if let Err(e) = done.result {
@@ -804,15 +806,8 @@ impl App {
                     let _ = InvalidateRect(Some(self.button(COPY)), None, false);
                 }
             }
-            DETAILS | TILES | LESS | MORE => {
-                let size = match id {
-                    DETAILS => 0,
-                    TILES => 96,
-                    LESS => (self.list().zoom() - 32).max(32),
-                    _ => (self.list().zoom() + 32).clamp(64, 256),
-                };
-                self.list().set_zoom(size);
-                self.repaint_views();
+            DETAILS | TILES => {
+                self.zoom_list(&self.list(), if id == DETAILS { 0 } else { zoom::tiles() });
                 self.focus_list();
             }
             panes::ONE..=panes::FOUR => self.pane_button(id),
@@ -852,7 +847,9 @@ impl App {
         }
         if matches!(key, VK_BROWSER_BACK | VK_BROWSER_FORWARD) {
             let _ = self.action(if key == VK_BROWSER_BACK { BACK } else { NEXT });
-        } else if ctrl && key == VK_L || alt && key == VK_D {
+        } else if ctrl && !alt && key == VK_N && !key_down(VK_SHIFT) {
+            self.new_window();
+        } else if ctrl && key == VK_L || alt && key == VK_D || key == VK_F4 && !alt && !ctrl {
             focus(self.edit);
             select_all(self.edit);
         } else if msg.hwnd == self.edit && !alt {
@@ -863,7 +860,7 @@ impl App {
                         self.address();
                         self.focus_list();
                     } else {
-                        self.list().open(&path);
+                        self.list().open(&disk::expand(&path));
                     }
                 }
                 VK_ESCAPE => {
@@ -880,12 +877,24 @@ impl App {
                 VK_RIGHT => NEXT,
                 _ => UP,
             });
-        } else if key == VK_F6 || key == VK_TAB && msg.hwnd != tree {
+        } else if key == VK_TAB && !alt {
+            self.next_part(msg.hwnd == tree, key_down(VK_SHIFT));
+        } else if key == VK_F6 {
             self.sidebar.take_focus();
         } else if msg.hwnd == tree {
             match key {
-                VK_RETURN => self.open_selected(),
-                VK_TAB => self.focus_list(),
+                VK_RETURN if !alt => self.open_selected(),
+                VK_BACK => {
+                    let _ = self.action(UP);
+                }
+                VK_F5 => self.reload(),
+                // The tree stands on the folder that the list shows.
+                VK_V | VK_Z | VK_N
+                    if ctrl && self.sidebar.selected().as_ref() == Some(&self.list().path()) =>
+                {
+                    self.focus_list();
+                    return menu::shortcut(self, key, ctrl, key_down(VK_SHIFT), alt);
+                }
                 _ => return false,
             }
         } else if msg.hwnd == self.list().hwnd {
@@ -893,17 +902,33 @@ impl App {
                 VK_BACK => {
                     let _ = self.action(UP);
                 }
-                VK_F5 => {
-                    sizes::forget(&self.list().path());
-                    self.sidebar.refresh(&self.list().path());
-                    self.list().refresh();
-                }
+                VK_F5 => self.reload(),
                 _ => return menu::shortcut(self, key, ctrl, key_down(VK_SHIFT), alt),
             }
         } else {
             return false;
         }
         true
+    }
+    fn reload(&self) {
+        let path = self.list().path();
+        sizes::forget(&path);
+        self.sidebar.refresh(&path);
+        self.list().refresh();
+    }
+    fn new_window(&self) {
+        looks::save();
+        let path = self.list().path();
+        let Ok(program) = std::env::current_exe() else {
+            return;
+        };
+        let mut command = std::process::Command::new(program);
+        if std::path::Path::new(&path).is_absolute() {
+            command.arg(path);
+        }
+        if let Err(e) = command.spawn() {
+            menu::report(self.hwnd, Error::new(E_FAIL, e.to_string()));
+        }
     }
     fn open_selected(&self) {
         if let Some(path) = self.sidebar.selected() {
@@ -916,11 +941,29 @@ impl App {
     }
     // Opens what is selected in the list. Programs start on their own thread,
     // so a slow one never freezes the window.
+    fn agrees(&self, count: usize) -> bool {
+        let question = format!("Otworzyć wszystkie zaznaczone elementy ({count})?");
+        let answer = unsafe {
+            MessageBoxW(
+                Some(self.hwnd),
+                &HSTRING::from(question),
+                w!("Pliki"),
+                MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
+            )
+        };
+        answer == IDYES
+    }
     fn open_files(&self) {
         let chosen = self.list().selected();
-        if let Some((path, true)) = chosen.first() {
+        if let [(path, true)] = &chosen[..] {
             self.list().open(path);
             return;
+        }
+        if chosen.len() > MANY && !self.agrees(chosen.len()) {
+            return;
+        }
+        for (path, _) in chosen.iter().filter(|(_, folder)| *folder) {
+            self.open_tab(path, false);
         }
         for (path, _) in chosen.into_iter().filter(|(_, folder)| !folder) {
             self.recorder.later(&path);
@@ -956,7 +999,11 @@ impl App {
         self.focus_list();
     }
     fn failed(&self, path: &str, error: std::io::Error) {
-        self.address();
+        // What was typed stays, ready to be corrected.
+        let typed = unsafe { GetFocus() } == self.edit;
+        if !typed {
+            self.address();
+        }
         unsafe {
             MessageBoxW(
                 Some(self.hwnd),
@@ -1055,12 +1102,14 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 if let Some(app) = app() {
                     places::closed(&app.list().path());
                     app.save_tabs();
+                    place::save(hwnd);
                 }
             }
             WM_CLOSE => {
                 if let Some(app) = app() {
                     places::closed(&app.list().path());
                     app.save_tabs();
+                    place::save(hwnd);
                 }
                 // Finish copying first. Its progress window stays visible.
                 if let Some(app) = app()
@@ -1127,7 +1176,12 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                                 lost: None,
                             });
                             for list in shown {
-                                list.want(&name, false);
+                                // Another name is being typed, so stay with it.
+                                if list.editing() {
+                                    list.changed();
+                                    continue;
+                                }
+                                list.want(vec![name.clone()], false);
                             }
                         }
                         Err(e) => menu::report(hwnd, e),
@@ -1153,7 +1207,12 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     SetDCBrushColor(dc, theme::PAPER);
                     return LRESULT(GetStockObject(DC_BRUSH).0 as isize);
                 }
-                WM_LBUTTONDOWN => {
+                WM_LBUTTONDBLCLK
+                    if app.reset_border(POINT {
+                        x: lp.0 as i16 as i32,
+                        y: (lp.0 >> 16) as i16 as i32,
+                    }) => {}
+                WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                     let point = POINT {
                         x: lp.0 as i16 as i32,
                         y: (lp.0 >> 16) as i16 as i32,
@@ -1242,6 +1301,7 @@ fn build() -> Result<HWND> {
         disk::load_settings();
         let instance = GetModuleHandleW(None)?.into();
         let wc = WNDCLASSW {
+            style: CS_DBLCLKS,
             lpfnWndProc: Some(window_proc),
             hInstance: instance,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
@@ -1306,7 +1366,7 @@ fn dispatch(msg: &MSG) {
             return;
         }
     }
-    if app().is_some_and(|app| app.tab_click(msg)) {
+    if app().is_some_and(|app| app.zoom_wheel(msg) || app.tab_click(msg)) {
         return;
     }
     if !app().is_some_and(|app| app.keyboard(msg)) {
@@ -1349,13 +1409,14 @@ fn run() -> Result<()> {
     setup::sweep_later();
     let ready = list::prepare(&start);
     let hwnd = build()?;
+    let how = place::restore(hwnd);
     if let Some(app) = app() {
         app.restore_tabs(&start, std::env::args().len() > 1);
         // The first picture already has the files in it.
         app.list().open_ready(&start, ready);
     }
     unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        let _ = ShowWindow(hwnd, how);
         if let Some(app) = app() {
             // Files first, then the rest of the window, then what is not seen.
             let _ = UpdateWindow(app.list().hwnd);

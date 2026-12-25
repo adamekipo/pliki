@@ -5,6 +5,22 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-25 01:17 +0100 — Claude Opus 5.6
+<!-- session-id: aa21181a-02c0-40e8-bcf4-d99d91d038b3 -->
+- Cel: Kolejne rundy szukania i usuwania tarć, szerokość drzewa, wydanie i instalacja 0.13.3
+- Rezultat: Drzewo zmienia szerokość myszą. Program pamięta okno i szerokość drzewa. Klawiatura zostaje przy następnym pliku po usunięciu, wklejone pliki są zaznaczone, Tab przechodzi do następnej nazwy, adres przyjmuje pliki i zmienne, Enter pyta powyżej 15 elementów, środkowy przycisk działa w drzewie, wyszukiwanie literami bez polskich znaków.
+- Zmiany: src/place.rs, src/list.rs, src/list/editor.rs, src/list/board.rs, src/panes.rs, src/sidebar.rs, src/main.rs, src/jobs.rs, src/disk.rs, src/smoke/habits.rs, docs/prototyp.md
+- Weryfikacja: check.ps1 kod 0 (29 testów); 16 testów okna kod 0; pomiar speed obok 0.13.2
+- Otwarte / następny krok: Sprawdzenie skrótów i przeciągania krawędzi fizyczną klawiaturą i myszą; nowe zrzuty w docs/obrazy
+
+## 2026-12-25 00:55 +0100 — Claude Opus 5.6
+<!-- session-id: aa21181a-02c0-40e8-bcf4-d99d91d038b2 -->
+- Cel: Kolejność ikon na pasku, zmiana wielkości ikon jak w Windows, Tab po kolumnach, pomiar wątków
+- Rezultat: Nowy układ paska, Ctrl+kółko i skróty Windows zamiast przycisków + i −, Tab po kolumnach i drzewie, 8 wątków przy liczeniu rozmiarów. Niewydane.
+- Zmiany: src/zoom.rs (nowy), src/main.rs, src/list.rs, src/panes.rs, src/tabs.rs, src/menu.rs, src/sizes.rs, testy, docs/prototyp.md
+- Weryfikacja: check.ps1 kod 0 (27 testów); testy okna navigation, operations, filter, panes, tabs, sticky, jump, agents, preview, dragging i sizes kod 0; zmiana wielkości przy 5000 plików 4-13 ms; nagranie okna testowego
+- Otwarte / następny krok: Wydanie 0.13.3 i instalacja czekają na decyzję użytkownika; skrótów z prawdziwej klawiatury nie sprawdzono
+
 ## 2026-12-25 00:27 +0100 — Claude (Opus 5.6)
 <!-- session-id: aa21181a-02c0-40e8-bcf4-d99d91d038b1 -->
 - Cel: Lista programów z AI w stylu Plików i wydanie 0.13.2

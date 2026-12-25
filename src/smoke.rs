@@ -105,8 +105,32 @@ fn navigation() -> Result<()> {
         assert!(!places::favorites().contains(&root));
         println!("OK: dodanie i usunięcie własnego ulubionego");
         a.action(TILES)?;
-        a.action(MORE)?;
+        let wheel = |turn: i32, keys: usize| {
+            dispatch(&MSG {
+                hwnd: a.list().hwnd,
+                message: WM_MOUSEWHEEL,
+                wParam: WPARAM(((turn as u16 as usize) << 16) | keys),
+                ..Default::default()
+            })
+        };
+        wheel(120, 8);
         assert_eq!(a.list().zoom(), 128);
+        wheel(-60, 8);
+        assert_eq!(a.list().zoom(), 128, "pół kroku kółka");
+        wheel(-60, 8);
+        assert_eq!(a.list().zoom(), 96);
+        wheel(-120, 0);
+        assert_eq!(a.list().zoom(), 96, "bez Ctrl kółko przewija");
+        for (key, size) in [(VK_1, 256), (VK_3, 48), (VK_4, 32), (VK_6, 0), (VK_2, 96)] {
+            assert_eq!(a.zoom_key(key), Some(true));
+            assert_eq!(a.list().zoom(), size);
+        }
+        // The button brings back the size used last.
+        a.zoom_key(VK_1);
+        a.action(DETAILS)?;
+        assert_eq!(a.list().zoom(), 0);
+        a.action(TILES)?;
+        assert_eq!(a.list().zoom(), 256);
         a.action(DETAILS)?;
         assert_eq!(a.list().zoom(), 0);
         assert!(!a.list().has_length_column(), "bez plików multimedialnych");
@@ -272,6 +296,7 @@ fn navigation() -> Result<()> {
 
 // The caption is ours, so dragging, resizing and its buttons need a check.
 mod filter;
+mod habits;
 
 fn check_window(a: &App) -> Result<()> {
     let hit = |x: i32, y: i32| unsafe {
@@ -471,6 +496,20 @@ fn speed() -> Result<()> {
             SWP_NOMOVE | SWP_NOZORDER,
         );
         let _ = RedrawWindow(Some(hwnd), None, None, RDW_UPDATENOW | RDW_ALLCHILDREN);
+    });
+    let left = a.areas().card.left;
+    let at = |x: i32| POINT { x, y: a.px(300) };
+    assert!(a.press_panes(at(left - 2)));
+    bench("szerokość drzewa", &|| {
+        wide.set(wide.get() ^ 40);
+        a.drag_border(at(left + wide.get()));
+        unsafe {
+            let _ = RedrawWindow(Some(hwnd), None, None, RDW_UPDATENOW | RDW_ALLCHILDREN);
+        }
+    });
+    a.release_border();
+    bench("pamięć miejsca okna", &|| {
+        let _ = place::restore(hwnd);
     });
     bench("odczyt Ostatnich (watek)", &|| {
         places::recent();
@@ -695,7 +734,7 @@ fn operations_inside() -> Result<()> {
 
     a.list().pick(&["b.txt"]);
     menu::rename(hwnd, &selected(&a), "nowa nazwa.txt")?;
-    a.list().want("nowa nazwa.txt", false);
+    a.list().want(vec!["nowa nazwa.txt".into()], false);
     pump_until("renamed", || selected(&a).ends_with("nowa nazwa.txt"));
     assert_eq!(fs::read(from.join("nowa nazwa.txt")).unwrap(), b"b.txt");
     assert!(!from.join("b.txt").exists());
@@ -1926,6 +1965,18 @@ fn thumbnails() -> Result<()> {
     let hwnd = create(path)?;
     let a = app().unwrap();
     pump_until("folder", || a.list().path() == path);
+    let last = a.list().count() - 1;
+    a.list().scroll_test(last);
+    for size in [32, 48, 64, 96, 128, 160, 192, 256, 192, 96, 32, 0] {
+        let start = Instant::now();
+        a.zoom_list(&a.list(), size);
+        println!("OK: rozmiar {size} w {:?}", start.elapsed());
+        assert!(
+            a.list().far_test(),
+            "lista skoczyła na początek przy {size}"
+        );
+    }
+    a.list().scroll_test(0);
     let start = Instant::now();
     a.action(TILES)?;
     println!("przełączenie widoku {:?}", start.elapsed());

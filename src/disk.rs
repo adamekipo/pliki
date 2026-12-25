@@ -331,6 +331,33 @@ fn odd(text: &str) -> Option<String> {
     (exact && std::fs::symlink_metadata(wide_path(path)).is_ok()).then(|| path.into())
 }
 
+// Replaces names like %APPDATA% in a typed path. Unknown ones stay.
+pub fn expand(text: &str) -> String {
+    let mut parts = text.split('%');
+    let mut all = parts.next().unwrap_or_default().to_string();
+    while let Some(name) = parts.next() {
+        match (std::env::var(name), parts.clone().next()) {
+            (Ok(value), Some(rest)) if !name.is_empty() => {
+                all += &value;
+                all += rest;
+                parts.next();
+            }
+            _ => {
+                all.push('%');
+                all += name;
+            }
+        }
+    }
+    all
+}
+#[test]
+fn typed_variables_are_replaced() {
+    let root = std::env::var("SystemRoot").unwrap();
+    assert_eq!(expand(r"%SystemRoot%\Fonts"), format!(r"{root}\Fonts"));
+    assert_eq!(expand(r"D:\50% i 100%"), r"D:\50% i 100%");
+    assert_eq!(expand(r"D:\%nie ma%\a"), r"D:\%nie ma%\a");
+}
+
 // Turns what the user typed into the exact path used on disk.
 pub fn resolve(text: &str) -> Option<String> {
     if let Some(path) = odd(text) {

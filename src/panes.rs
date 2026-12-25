@@ -28,6 +28,8 @@ const GAP: i32 = 8;
 const TITLE: i32 = 32;
 const NARROWEST: i32 = 240;
 const LOWEST: i32 = 130;
+// The border beside the tree, after those between panes.
+const TREE: usize = 5;
 // Borders of two columns, of three, and of tiles across and down.
 type Splits = [f32; 5];
 const EVEN: Splits = [0.5, 1.0 / 3.0, 2.0 / 3.0, 0.5, 0.5];
@@ -49,6 +51,7 @@ pub struct Panes {
 impl Panes {
     pub fn new(parent: HWND, font: HFONT, dpi: i32) -> Result<Self> {
         let sorts = Sorts::default();
+        crate::looks::load(&sorts);
         let list = make(parent, font, dpi, &sorts)?;
         Ok(Self {
             all: RefCell::new(vec![list.clone()]),
@@ -258,6 +261,26 @@ impl App {
         self.repaint_panes();
         self.repaint_views();
     }
+    // Tab goes through the panes and then the tree, Shift+Tab goes back.
+    pub fn next_part(&self, tree: bool, back: bool) {
+        let cards = self.cards();
+        let active = self.list().hwnd;
+        let now = if tree {
+            cards.len()
+        } else {
+            let place = cards.iter().position(|(list, _)| list.hwnd == active);
+            place.unwrap_or(0)
+        };
+        let all = cards.len() + 1;
+        let next = (now + if back { all - 1 } else { 1 }) % all;
+        match cards.get(next) {
+            Some((list, _)) => {
+                self.activate(list.hwnd);
+                self.focus_list();
+            }
+            None => self.sidebar.take_focus(),
+        }
+    }
     pub fn show_panes(&self, want: usize) {
         if !(1..=4).contains(&want) || want == self.pane_count() {
             return self.focus_list();
@@ -393,13 +416,19 @@ impl App {
     fn borders(&self) -> Vec<(usize, RECT)> {
         let cards: Vec<_> = self.cards().into_iter().map(|(_, card)| card).collect();
         let more = self.px(3);
+        let room = self.areas().card;
+        let tree = RECT {
+            left: room.left - 2 * more,
+            right: room.left + more,
+            ..room
+        };
         let across = |a: &RECT, b: &RECT| RECT {
             left: a.right - more,
             right: b.left + more,
             top: a.top,
             bottom: self.areas().card.bottom,
         };
-        match cards.len() {
+        let mut borders = match cards.len() {
             2 => vec![(0, across(&cards[0], &cards[1]))],
             3 => vec![
                 (1, across(&cards[0], &cards[1])),
@@ -418,7 +447,9 @@ impl App {
                 ),
             ],
             _ => Vec::new(),
-        }
+        };
+        borders.push((TREE, tree));
+        borders
     }
     pub fn border_at(&self, point: POINT) -> Option<usize> {
         let borders = self.borders();
@@ -454,10 +485,40 @@ impl App {
         }
         true
     }
+    // A double click brings back the usual place. False when not on a border.
+    pub fn reset_border(&self, point: POINT) -> bool {
+        let Some(border) = self.border_at(point) else {
+            return false;
+        };
+        if border == TREE {
+            crate::place::usual_side();
+        } else {
+            let mut splits = self.panes.splits.get();
+            splits[border] = EVEN[border];
+            self.panes.splits.set(splits);
+        }
+        unsafe {
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+        self.layout();
+        true
+    }
     pub fn drag_border(&self, point: POINT) {
         let Some(border) = self.panes.held.get() else {
             return;
         };
+        if border == TREE {
+            if crate::place::set_side(self.hwnd, self.dpi, point.x) {
+                unsafe {
+                    let _ = InvalidateRect(Some(self.hwnd), None, false);
+                }
+                self.layout();
+                unsafe {
+                    let _ = UpdateWindow(self.hwnd);
+                }
+            }
+            return;
+        }
         let all = self.areas().card;
         let (at, from, to) = if border == 4 {
             (point.y, all.top, all.bottom)

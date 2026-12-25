@@ -352,10 +352,10 @@ impl List {
         let shown: Vec<usize> = self.plan().visible().map(|(i, _)| i).collect();
         let focused = self.next_item(-1, LVNI_FOCUSED);
         let start = shown.iter().position(|i| *i as i32 > focused).unwrap_or(0);
-        let letter = letter.to_lowercase().to_string();
+        let letter = disk::fold(&letter.to_string());
         let names = self.files.borrow().clone();
         let mut order = shown[start..].iter().chain(&shown[..start]);
-        if let Some(i) = order.find(|i| names[**i].name.to_lowercase().starts_with(&letter)) {
+        if let Some(i) = order.find(|i| disk::fold(&names[**i].name).starts_with(&letter)) {
             self.select_only(*i as i32);
         }
     }

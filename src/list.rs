@@ -4,7 +4,7 @@ use crate::{
     app, client,
     disk::{self, Entry, PC, RECENT, Sort},
     icons::{self, Shape},
-    menu,
+    looks, menu,
     panes::Sorts,
     shell, sizes,
     theme::{self, Fonts},
@@ -85,7 +85,8 @@ impl View {
 
 enum Answer {
     Kinds,
-    // The last one is the nearest folder left when this one is gone.
+    // The last one is the file to show, or the nearest folder left when this
+    // one is gone.
     Files(u64, String, How, io::Result<Vec<Entry>>, Option<String>),
     Watching(u64, u32),
 }
@@ -238,6 +239,8 @@ pub struct List {
     next: RefCell<Vec<String>>,
     // The tab that waits for its folder.
     entered: RefCell<View>,
+    // Where the user was in folders that were left.
+    left: RefCell<HashMap<String, View>>,
     sorts: Sorts,
     // Beside other panes only the columns that fit are shown.
     compact: Cell<bool>,
@@ -262,7 +265,7 @@ pub struct List {
     pictures: RefCell<VecDeque<(Key, usize)>>,
     picture_bytes: Cell<usize>,
     // Item to select once it appears, and whether to edit its name then.
-    wanted: RefCell<Option<(String, bool)>>,
+    wanted: RefCell<Option<(Rc<HashSet<String>>, bool)>>,
     cut: RefCell<(u32, HashSet<String>)>,
     watching: Cell<u32>,
     // Built-in drives tell about changes sooner than the Shell does.
@@ -342,6 +345,7 @@ impl List {
             back: RefCell::default(),
             next: RefCell::default(),
             entered: RefCell::default(),
+            left: RefCell::default(),
             sorts,
             compact: Cell::new(false),
             growth: Cell::new(0),
@@ -407,6 +411,24 @@ impl List {
     }
     pub fn zoom(&self) -> i32 {
         self.zoom.get()
+    }
+    #[cfg(test)]
+    pub fn stand_on(&self, name: &str) {
+        let files = self.files.borrow().clone();
+        self.select_only(files.iter().position(|f| f.name == name).unwrap() as i32);
+    }
+    #[cfg(test)]
+    pub fn focused_name(&self) -> Option<String> {
+        self.at(self.next_item(-1, LVNI_FOCUSED)).map(|f| f.name)
+    }
+    #[cfg(test)]
+    pub fn scroll_test(&self, index: usize) {
+        send(self.hwnd, LVM_ENSUREVISIBLE, index, 0);
+    }
+    // Whether the first item is out of sight.
+    #[cfg(test)]
+    pub fn far_test(&self) -> bool {
+        send(self.hwnd, LVM_ISITEMVISIBLE, 0, 0) == 0
     }
     #[cfg(test)]
     pub fn count(&self) -> usize {
@@ -709,6 +731,18 @@ impl List {
                 path = real;
                 files = disk::read(&path);
             }
+            // The path of a file opens its folder and shows the file there.
+            let mut file = None;
+            if files.is_err()
+                && how == How::New
+                && let Some((folder, name)) = path.rsplit_once('\\')
+                && Path::new(&path).is_file()
+                && let Some(folder) = disk::resolve(folder)
+            {
+                file = Some(name.to_string());
+                files = disk::read(&folder);
+                path = folder;
+            }
             if let Ok(files) = &mut files
                 && absolute(&path)
             {
@@ -730,6 +764,7 @@ impl List {
                 let near = above.find_map(|dir| dir.to_str().filter(|dir| !watch::gone(dir)));
                 near.unwrap_or(PC).to_string()
             });
+            let near = file.or(near);
             let watched = files.is_ok() && how != How::Refresh && absolute(&path);
             if sender
                 .send(Answer::Files(id, path.clone(), how, files, near))
@@ -806,8 +841,18 @@ impl List {
                         }
                         None
                     }
-                    Ok(files) => {
+                    Ok(mut files) => {
+                        if near.is_some() {
+                            let (by, down) = self.sort_of(&path);
+                            disk::sort(&mut files, by, down);
+                        }
                         self.arrive(&path, files.into(), how);
+                        if let Some(name) = near
+                            && let files = self.files.borrow().clone()
+                            && let Some(i) = files.iter().position(|f| f.name == name)
+                        {
+                            self.select_only(i as i32);
+                        }
                         Some(Event::Opened)
                     }
                     // The displayed folder is gone, so show the nearest one left.
@@ -832,7 +877,12 @@ impl List {
         if ready.is_finished()
             && let Ok(Some(files)) = ready.join()
         {
-            self.remember(path, self.weigh(path, files).into());
+            let mut files = self.weigh(path, files);
+            let (by, down) = self.sort_of(path);
+            if (by, down) != (Sort::Name, false) {
+                disk::sort(&mut files, by, down);
+            }
+            self.remember(path, files.into());
         }
         self.open(path);
     }
@@ -847,6 +897,7 @@ impl List {
         }
     }
     fn arrive(&self, path: &str, files: Files, how: How) {
+        self.leave();
         let old = self.path.replace(path.into());
         match how {
             How::Back => {
@@ -881,7 +932,12 @@ impl List {
         // which took longer than reading 5000 files.
         send(self.hwnd, WM_SETREDRAW, 0, 0);
         send(self.hwnd, LVM_SETITEMCOUNT, 0, 0);
+        let size = looks::zoom(path);
+        let resized = self.zoom.replace(size) != size;
         self.set_board(path == RECENT);
+        if resized {
+            self.apply_zoom();
+        }
         *self.files.borrow_mut() = files;
         self.set_columns();
         self.make_room(self.files.borrow().len());
@@ -892,11 +948,46 @@ impl List {
         self.fit();
         if how == How::Switch {
             self.return_to(self.entered.take());
-        } else if let Some(child) = child {
-            self.select_only(child as i32);
+        } else {
+            let known = self.left.borrow().get(path).cloned();
+            if let Some(mut place) = known
+                && (matches!(how, How::Back | How::Next) || child.is_some())
+            {
+                if child.is_some() {
+                    place.chosen.clear();
+                }
+                self.return_to(place);
+            }
+            if let Some(child) = child {
+                self.select_only(child as i32);
+            }
         }
         self.quiet.set(false);
         self.show_now();
+    }
+    // Notes the place in the open folder, for coming back to it.
+    fn leave(&self) {
+        let path = self.path();
+        if path.is_empty() {
+            return;
+        }
+        let mut chosen = Vec::new();
+        let files = self.files.borrow();
+        let mut i = self.next_item(-1, LVNI_SELECTED);
+        while let Some(entry) = files.get(i as usize).filter(|_| chosen.len() < 200) {
+            chosen.push(entry.name.clone());
+            i = self.next_item(i, LVNI_SELECTED);
+        }
+        let view = View {
+            chosen,
+            top: self.scrolled(),
+            ..View::new(&path)
+        };
+        let mut left = self.left.borrow_mut();
+        if left.len() > 200 {
+            left.clear();
+        }
+        left.insert(path, view);
     }
     // Files first: the rest of the window follows in the same message.
     fn show_now(&self) {
@@ -915,8 +1006,9 @@ impl List {
         if **self.files.borrow() != *files {
             self.end_frame();
             let (chosen, before) = self.chosen_rows();
-            let focused = self.at(self.next_item(-1, LVNI_FOCUSED));
-            let focused = focused.map(|f| self.full(&f));
+            let row = self.next_item(-1, LVNI_FOCUSED);
+            let focused = self.at(row).map(|f| self.full(&f));
+            let old = self.files.borrow().clone();
             self.remember(&self.path(), self.whole.borrow().clone());
             let is_chosen = |f: &Entry| !chosen.is_empty() && chosen.contains(&self.full(f));
             let after: Vec<bool> = files.iter().map(is_chosen).collect();
@@ -958,34 +1050,47 @@ impl List {
                     self.state(i as i32, LVIS_SELECTED.0, state);
                 }
             }
-            if let Some(path) = focused
-                && let Some(i) = files.iter().position(|f| self.full(f) == path)
-            {
-                self.state(i as i32, LVIS_FOCUSED.0, LVIS_FOCUSED.0);
+            if let Some(path) = focused {
+                let same = files.iter().position(|f| self.full(f) == path);
+                // A deleted file leaves the keyboard at the one after it.
+                let near = || {
+                    let rows = files.iter().enumerate();
+                    let rows: HashMap<_, _> = rows.map(|(i, f)| (&f.name, i)).collect();
+                    let mut after = old.iter().skip(row as usize + 1);
+                    let next = after.find_map(|f| rows.get(&f.name).copied());
+                    next.or(files.len().checked_sub(1))
+                };
+                if let Some(i) = same.or_else(near) {
+                    self.state(i as i32, LVIS_FOCUSED.0, LVIS_FOCUSED.0);
+                    if same.is_none() {
+                        send(self.hwnd, LVM_SETSELECTIONMARK, 0, i as isize);
+                    }
+                }
             }
             self.show_now();
         }
         let wanted = self.wanted.borrow().clone();
-        if let Some((name, _)) = &wanted
-            && !files.iter().any(|f| f.name == *name)
-            && self.holds(name)
+        if let Some((names, _)) = &wanted
+            && !files.iter().any(|f| names.contains(&f.name))
+            && self.whole.borrow().iter().any(|f| names.contains(&f.name))
             && let Some(app) = app()
         {
             // A new or renamed item does not match, so show everything.
             return app.show_filter(false);
         }
-        if let Some((name, edit)) = wanted
-            && let Some(i) = files.iter().position(|f| f.name == name)
+        if let Some((names, edit)) = wanted
+            && let mut rows = (0..files.len()).filter(|i| names.contains(&files[*i].name))
+            && let Some(first) = rows.next()
         {
             self.wanted.take();
-            self.select_only(i as i32);
+            self.select_only(first as i32);
+            for i in rows {
+                self.state(i as i32, LVIS_SELECTED.0, LVIS_SELECTED.0);
+            }
             if edit {
                 self.rename();
             }
         }
-    }
-    fn holds(&self, name: &str) -> bool {
-        self.whole.borrow().iter().any(|f| f.name == name)
     }
     // Keeps all the files and gives those that match the filter.
     fn sift(&self, files: Files) -> Files {
@@ -1016,8 +1121,8 @@ impl List {
             self.select_only(0);
         }
     }
-    pub fn want(&self, name: &str, edit: bool) {
-        *self.wanted.borrow_mut() = Some((name.into(), edit));
+    pub fn want(&self, names: Vec<String>, edit: bool) {
+        *self.wanted.borrow_mut() = Some((Rc::new(names.into_iter().collect()), edit));
         self.refresh();
     }
 
@@ -1233,6 +1338,7 @@ impl List {
         } else {
             matches!(by, Sort::Time | Sort::Size)
         };
+        looks::set_sort(&path, by, down);
         self.sorts.borrow_mut().insert(path, (by, down));
         let mut files = self.whole.borrow().clone();
         disk::sort(Rc::<Vec<Entry>>::make_mut(&mut files), by, down);
@@ -1240,11 +1346,38 @@ impl List {
         self.set_columns();
         send(self.hwnd, LVM_ENSUREVISIBLE, 0, 0);
     }
+    // What stays in sight when the size of icons changes.
+    fn kept(&self) -> i32 {
+        let focused = self.next_item(-1, LVNI_FOCUSED);
+        if focused >= 0 && send(self.hwnd, LVM_ISITEMVISIBLE, focused as usize, 0) != 0 {
+            return focused;
+        }
+        let bottom = client(self.hwnd).bottom;
+        let x = self.px(60);
+        let mut rows = (self.px(30)..bottom).step_by(self.px(12) as usize);
+        rows.find_map(|y| Some(self.hit(POINT { x, y })).filter(|index| *index >= 0))
+            .unwrap_or(focused)
+    }
     pub fn set_zoom(&self, size: i32) {
+        let anchor = self.kept();
         self.zoom.set(size);
         if self.board.get() {
             return;
         }
+        self.apply_zoom();
+        if size == 0 {
+            self.fit();
+        }
+        if anchor >= 0 {
+            send(self.hwnd, LVM_ENSUREVISIBLE, anchor as usize, 0);
+        }
+        self.show_now();
+    }
+    fn apply_zoom(&self) {
+        if self.board.get() {
+            return;
+        }
+        let size = self.zoom.get();
         if size > 0 {
             let size = self.px(size).min(256);
             self.space(LVSIL_NORMAL, size, size);
@@ -1253,13 +1386,7 @@ impl List {
             send(self.hwnd, LVM_SETVIEW, LV_VIEW_ICON as usize, 0);
         } else {
             send(self.hwnd, LVM_SETVIEW, LV_VIEW_DETAILS as usize, 0);
-            self.fit();
         }
-        let focused = self.next_item(-1, LVNI_FOCUSED);
-        if focused >= 0 {
-            send(self.hwnd, LVM_ENSUREVISIBLE, focused as usize, 0);
-        }
-        self.show_now();
     }
 
     // Slow facts about files
@@ -1591,13 +1718,13 @@ impl List {
                     let Ok(typed) = find.lvfi.psz.to_string() else {
                         return -1;
                     };
-                    let typed = typed.to_lowercase();
+                    let typed = disk::fold(&typed);
                     let files = self.files.borrow();
                     let n = files.len();
                     let start = find.iStart.max(0) as usize;
                     return (0..n)
                         .map(|i| (start + i) % n)
-                        .find(|i| files[*i].name.to_lowercase().starts_with(&typed))
+                        .find(|i| disk::fold(&files[*i].name).starts_with(&typed))
                         .map_or(-1, |i| i as isize);
                 }
                 LVN_COLUMNCLICK => self.sort((*(lp.0 as *const NMLISTVIEW)).iSubItem),

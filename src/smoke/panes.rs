@@ -210,6 +210,23 @@ fn panes() -> Result<()> {
     assert_eq!(a.cards().len(), 3);
     println!("OK: wąskie okno");
 
+    // Tab goes around.
+    let places: Vec<_> = a.cards().iter().map(|(list, _)| list.hwnd).collect();
+    let before = a.list().hwnd;
+    a.activate(places[0]);
+    a.next_part(false, false);
+    assert_eq!(a.list().hwnd, places[1]);
+    a.next_part(false, false);
+    assert_eq!(a.list().hwnd, places[2]);
+    a.next_part(false, false);
+    assert_eq!(a.list().hwnd, places[2], "drzewo nie zmienia kolumny");
+    a.next_part(true, false);
+    assert_eq!(a.list().hwnd, places[0]);
+    a.next_part(true, true);
+    assert_eq!(a.list().hwnd, places[2]);
+    a.activate(before);
+    println!("OK: Tab przechodzi po kolumnach");
+
     // The next run.
     a.save_tabs();
     a.show_panes(1);

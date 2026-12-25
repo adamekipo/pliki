@@ -85,7 +85,7 @@ impl Popup {
                 if !directory {
                     menu.line(OPEN_WITH, "Otwórz za pomocą…")?;
                 } else {
-                    menu.line(NEW_TAB, "Otwórz w nowej karcie\tŚrodkowy przycisk")?;
+                    menu.line(NEW_TAB, "Otwórz w nowej karcie\tCtrl+Enter")?;
                 }
                 if real {
                     menu.line(RENAME, "Zmień nazwę\tF2")?;
@@ -283,7 +283,7 @@ fn create(app: &App, dir: &str) -> Result<()> {
     });
     app.sidebar.refresh(dir);
     app.list()
-        .want(places::label(&path.to_string_lossy()), true);
+        .want(vec![places::label(&path.to_string_lossy()).into()], true);
     Ok(())
 }
 
@@ -471,6 +471,7 @@ pub fn shortcut(app: &App, key: VIRTUAL_KEY, ctrl: bool, shift: bool, alt: bool)
         VK_DELETE => RECYCLE,
         VK_F2 => RENAME,
         VK_RETURN if alt => PROPERTIES,
+        VK_RETURN if ctrl && matches!(&app.list().selected()[..], [(_, true)]) => NEW_TAB,
         _ => return false,
     };
     run(app, id);
@@ -548,10 +549,10 @@ pub fn panes(hwnd: HWND, point: POINT, now: usize) -> usize {
     };
     let menu = Popup(menu);
     let names = [
-        "Jedna kolumna\tCtrl+Shift+1",
-        "Dwie kolumny\tCtrl+Shift+2",
-        "Trzy kolumny\tCtrl+Shift+3",
-        "Cztery kafle\tCtrl+Shift+4",
+        "Jedna kolumna\tCtrl+Alt+1",
+        "Dwie kolumny\tCtrl+Alt+2",
+        "Trzy kolumny\tCtrl+Alt+3",
+        "Cztery kafle\tCtrl+Alt+4",
     ];
     for (i, name) in names.iter().enumerate() {
         let _ = menu.line(i + 1, name);

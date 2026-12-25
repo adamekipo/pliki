@@ -42,7 +42,7 @@ fn window() -> Result<()> {
     std::fs::write(format!(r"{dir}\faktura 3.txt"), "x").unwrap();
     std::fs::write(format!(r"{dir}\inny.txt"), "x").unwrap();
     pump_until("nowy plik", || a.list().filtered() == (2, 7));
-    a.list().want("inny.txt", false);
+    a.list().want(vec!["inny.txt".into()], false);
     pump_until("nowy plik poza filtrem", || count(&a) == 7);
     assert!(selected(&a).ends_with("inny.txt"));
     assert!(!unsafe { IsWindowVisible(a.filter.edit) }.as_bool());

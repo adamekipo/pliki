@@ -555,7 +555,7 @@ impl Sidebar {
         if typed.1.is_none_or(|time| time.elapsed().as_millis() > 900) {
             typed.0.clear();
         }
-        typed.0.extend(letter.to_lowercase());
+        typed.0 += &disk::fold(&letter.to_string());
         typed.1 = Some(Instant::now());
         let found = {
             let tree = self.tree.borrow();
@@ -564,7 +564,7 @@ impl Sidebar {
             let count = tree.rows.len();
             (0..count)
                 .map(|i| tree.rows[(from + i) % count])
-                .find(|id| tree.nodes[*id].label().to_lowercase().starts_with(&typed.0))
+                .find(|id| disk::fold(tree.nodes[*id].label()).starts_with(&typed.0))
         };
         if let Some(id) = found {
             self.choose(id);
@@ -788,6 +788,16 @@ extern "system" fn tree_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             }
             if wp.0 as u32 & MK_LBUTTON.0 == 0 {
                 bar.point(Some((point.y / bar.height()).max(0) as usize));
+            }
+        }
+        // Opens the folder in a tab behind, like on the list.
+        WM_MBUTTONUP => {
+            let path = bar.spot(point).map(|spot| {
+                let tree = bar.tree.borrow();
+                tree.nodes[spot.id].path.clone()
+            });
+            if let Some(path) = path.filter(|path| !path.is_empty()) {
+                app.open_tab(&path, false);
             }
         }
         WM_MOUSELEAVE => bar.point(None),

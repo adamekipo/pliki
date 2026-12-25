@@ -123,7 +123,7 @@ impl App {
     }
     // Whether the key was used up, or nothing when it is for others.
     pub fn filter_key(&self, hwnd: HWND, key: VIRTUAL_KEY, ctrl: bool) -> Option<bool> {
-        if ctrl && key == VK_F {
+        if ctrl && matches!(key, VK_F | VK_E) || key == VK_F3 {
             self.show_filter(true);
             return Some(true);
         }

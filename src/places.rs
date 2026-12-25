@@ -124,10 +124,19 @@ pub fn save(name: &str, data: &[u8]) -> io::Result<()> {
 
 pub fn forget() {
     let _ = fs::remove_file(storage().join(HIDDEN));
-    for name in ["favorites.json", "visits.json", "history.json", "last.json"] {
+    for name in [
+        "favorites.json",
+        "visits.json",
+        "history.json",
+        "last.json",
+        crate::jump::FILE,
+        crate::looks::FILE,
+        crate::panes::FILE,
+        crate::place::FILE,
+        crate::tabs::FILE,
+    ] {
         let _ = fs::remove_file(storage().join(name));
     }
-    let _ = fs::remove_file(storage().join(crate::jump::FILE));
     let _ = fs::remove_dir(storage());
 }
 

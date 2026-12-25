@@ -56,11 +56,14 @@ pub enum Job {
     Undo(Record),
 }
 
+// Selecting more takes Windows longer than it helps.
+const SHOWN: usize = 300;
+
 pub struct Done {
     pub result: Result<()>,
     pub record: Option<Record>,
-    // One file to select afterwards.
-    pub show: Option<String>,
+    // What to select afterwards.
+    pub show: Vec<String>,
     pub ticket: usize,
 }
 
@@ -443,10 +446,11 @@ pub fn perform(hwnd: HWND, job: Job, ticket: usize) -> Done {
     } else {
         None
     };
-    let show = match &steps[..] {
-        [step @ (Step::Created(_) | Step::Moved { .. })] => Some(step.place().to_string()),
-        _ => None,
-    };
+    let new = steps
+        .iter()
+        .filter(|step| matches!(step, Step::Created(_) | Step::Moved { .. }));
+    let show = new.take(SHOWN + 1).map(|step| step.place().to_string());
+    let show = few(show.collect());
     let some = !steps.is_empty() || notes.erased || notes.replaced;
     Done {
         result,
@@ -456,14 +460,16 @@ pub fn perform(hwnd: HWND, job: Job, ticket: usize) -> Done {
     }
 }
 
+fn few(show: Vec<String>) -> Vec<String> {
+    if show.len() > SHOWN { Vec::new() } else { show }
+}
+
 fn undo(hwnd: HWND, mut record: Record, ticket: usize) -> Done {
     let before = record.steps.len();
     record.steps.retain(|step| exists(step.place()));
     let gone = before - record.steps.len();
-    let show = match &record.steps[..] {
-        [step] => step.home().map(String::from),
-        _ => None,
-    };
+    let homes = record.steps.iter().filter_map(|step| step.home());
+    let show = few(homes.take(SHOWN + 1).map(String::from).collect());
     let mut result = take_back(hwnd, &record.steps);
     if result.is_ok() {
         record.steps.clear();

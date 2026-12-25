@@ -65,6 +65,29 @@ fn window() -> Result<()> {
     assert_eq!(a.list().path(), blog);
     println!("OK: każda karta ma własną historię");
 
+    // Each folder keeps its look, and going back returns to the same place.
+    a.show_tab(0);
+    at(&large);
+    let before = a.list().path();
+    a.zoom_key(VK_3);
+    let last = a.list().count() - 1;
+    a.list().scroll_test(last);
+    a.list().open(&blog);
+    at(&blog);
+    assert_eq!(a.list().zoom(), 0);
+    a.action(BACK)?;
+    at(&before);
+    assert_eq!(a.list().zoom(), 48);
+    assert!(a.list().far_test(), "powrót do miejsca na liście");
+    crate::looks::save();
+    crate::looks::load(&Default::default());
+    assert_eq!(crate::looks::zoom(&large), 48);
+    assert_eq!(crate::looks::zoom(&format!(r"{large}\pod")), 48);
+    a.zoom_key(VK_6);
+    println!("OK: wygląd folderu i miejsce na liście");
+    a.show_tab(2);
+    at(&blog);
+
     // The middle button leaves the current tab in front.
     let click = |hwnd: HWND, message: u32, at: LPARAM| {
         dispatch(&MSG {
