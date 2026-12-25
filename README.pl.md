@@ -10,24 +10,30 @@ Szybki eksplorator plików dla Windows, napisany w Rust. Jeden plik 1,6 MB, bez 
 
 ## Film, 90 sekund
 
-Najpierw krótkie anime o czekaniu na kopiowanie, potem pomiar. Po jednym zmierzonym przebiegu każdego programu, obok siebie i w czasie rzeczywistym. Pliki kończą po 2 sekundach. Resztę czasu Eksploratora wypełniają ich funkcje. Film ma dźwięk i polskiego lektora.
+Najpierw krótkie anime o czekaniu na kopiowanie, potem pomiar. Po jednym zmierzonym przebiegu każdego programu, obok siebie i w czasie rzeczywistym, nagranym w starszej wersji 0.10.0. Pliki kończą po 2 sekundach. Resztę czasu Eksploratora wypełniają ich funkcje. Film ma dźwięk i polskiego lektora.
 
 https://github.com/user-attachments/assets/ef421dd5-d038-4d5d-b435-1b9c2d6be7f6
 
 ## Pomiary wobec Eksploratora Windows
 
-Ten sam laptop, te same foldery, oba programy na zmianę. Każdy czas to mediana z trzech do pięciu prób.
+Pliki 0.13.4 i Eksplorator Windows na tym samym laptopie i tych samych folderach, zmierzone 25 grudnia 2026. Każdy czas to mediana z trzech do sześciu prób.
 
 | Zadanie | Eksplorator Windows | Pliki |
 |---|---|---|
-| Skopiowanie folderu z 5000 dokumentów (205 MB) | 34 s | **2,0 s** |
-| Przeniesienie 5000 plików do innego folderu | 51 s | **3,4 s** |
-| Otwarcie folderu z 5000 plików | 0,40 s | **0,05 s** |
+| Skopiowanie folderu z 5000 dokumentów (205 MB) | 34 s | **2,4 s** |
+| Przeniesienie 5000 plików do innego folderu | 52 s | **3,8 s** |
+| Otwarcie folderu z 5000 plików | 0,41 s | **0,06 s** |
 | Otwarcie folderu z 9000 folderów | 0,32 s | **0,05 s** |
-| Wypełnienie ekranu miniaturami zdjęć 12 Mpix | 2,3 s | **0,47 s** |
-| Nowe okno w folderze z 5000 plików | 1,4 s | **0,29 s** |
+| Wypełnienie ekranu miniaturami zdjęć 12 Mpix | 2,3 s | **0,49 s** |
+| Nowe okno w folderze z 5000 plików | 1,5 s | **0,30 s** |
 
 ![Wykres słupkowy tych sześciu wyników](docs/obrazy/porownanie.pl.png)
+
+To zrzuty ekranu z pomiarów. Każda kolumna pokazuje oba programy w tej samej chwili po wysłaniu polecenia.
+
+![Otwarcie folderu ze zdjęciami: Pliki pokazują wszystkie miniatury po 0,5 s, Eksplorator Windows po 2,4 s](docs/obrazy/pomiar-zdjecia.pl.png)
+
+![Otwarcie 5000 plików: Pliki pokazują listę po 0,06 s, Eksplorator Windows po 0,4 s](docs/obrazy/pomiar-folder.pl.png)
 
 <details>
 <summary>Jak robiliśmy testy</summary>
@@ -35,7 +41,8 @@ Ten sam laptop, te same foldery, oba programy na zmianę. Każdy czas to mediana
 - **Warunki:** ten sam laptop z Windows 10, Microsoft Defender włączony dla obu programów.
 - **Otwieranie i miniatury:** osobny program wysyłał polecenie, odczytywał ekran do 60 razy na sekundę i zapisywał, kiedy obraz przestał się zmieniać.
 - **Kopiowanie i przenoszenie:** czas od Ctrl+V do chwili, gdy ostatni plik był w folderze docelowym. Bez nagrywania ekranu, bo nagrywanie spowalnia Eksplorator.
-- **Kolejność:** programy działały na zmianę, żeby żaden nie miał zawsze rozgrzanej pamięci dysku.
+- **Kolejność:** foldery, zdjęcia i okna programy otwierały na zmianę. Kopiowanie i przenoszenie szło dwiema seriami, najpierw Pliki, potem Eksplorator.
+- **Zdjęcia:** każda próba dostała nowy folder ze 120 zdjęciami, więc żadne miniatury nie były zapisane wcześniej.
 - **Przenoszenie:** oba foldery leżały na tym samym dysku.
 
 U Ciebie czasy będą inne. Zależą od dysku, liczby plików i programu antywirusowego.

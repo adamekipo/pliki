@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-25 02:27 +0100 — Claude
+<!-- session-id: aa21181a-02c0-40e8-bcf4-d99d91d038b5 -->
+- Cel: Zestawić zapisane pomiary Eksploratora z dzisiejszą szybkością i odświeżyć opisy w repozytorium
+- Rezultat: Sześć czynności zmierzonych od nowa w Plikach 0.13.4 i w Eksploratorze. Pliki są szybsze w każdej. Kopiowanie i przenoszenie 5000 plików trwa ok. 0,4 s dłużej niż w pomiarach 0.10.0
+- Zmiany: README.md, README.pl.md, wykresy porownanie, nowe zrzuty pomiar-zdjecia i pomiar-folder w docs/obrazy, opis repozytorium
+- Weryfikacja: Mediany 3–6 prób tą samą metodą co poprzednio, obrazy obejrzane. Kod bez zmian, więc bez check.ps1
+- Otwarte / następny krok: Przyczyna wolniejszego kopiowania i przenoszenia nie jest zbadana. Filmy w README pokazują 0.10.0
+
 ## 2026-12-25 01:42 +0100 — Claude Opus 5.6
 <!-- session-id: aa21181a-02c0-40e8-bcf4-d99d91d038b4 -->
 - Cel: Kolejna runda tarć i klikalne foldery w adresie
