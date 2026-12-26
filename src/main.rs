@@ -25,6 +25,7 @@ mod sizes;
 mod smoke;
 mod tabs;
 mod theme;
+mod toolbox;
 mod watch;
 mod work;
 mod zoom;
@@ -56,6 +57,7 @@ const DETAILS: usize = 105;
 const TILES: usize = 106;
 const PIN: usize = 109;
 const AGENTS: usize = 116;
+const SEARCH: usize = 123;
 const CREATE: usize = 117;
 // 110 to 113 are the address, the tree, the list and the pinned folders.
 const CONSOLE: usize = 114;
@@ -75,9 +77,10 @@ const BUTTONS: &[(usize, &str, &str)] = &[
     (PIN, "\u{e734}", "Dodaj do ulubionych"),
     (AGENTS, "\u{e99a}", "Otwórz folder w programie z AI"),
     (CONSOLE, "\u{e756}", "Otwórz tu PowerShell"),
+    (SEARCH, "\u{e721}", "Szukaj plików (Ctrl+Shift+F)"),
     (CREATE, "\u{e8f4}", "Nowy folder (Ctrl+Shift+N)"),
     (DETAILS, "\u{e8fd}", "Szczegóły (Ctrl+Shift+6)"),
-    (jump::BUTTON, "\u{e721}", "Skocz do folderu (Ctrl+P)"),
+    (jump::BUTTON, "\u{e8b7}", "Skocz do folderu (Ctrl+P)"),
     (
         TILES,
         "\u{eca5}",
@@ -94,7 +97,7 @@ const BUTTONS: &[(usize, &str, &str)] = &[
 // Those inside the address field, in their order on screen.
 const INSIDE: [usize; 3] = [COPY, filter::BUTTON, PIN];
 // Other programs that open the current folder.
-const PROGRAMS: [usize; 2] = [AGENTS, CONSOLE];
+const PROGRAMS: [usize; 3] = [SEARCH, AGENTS, CONSOLE];
 const TITLE_HEIGHT: i32 = 50;
 const CARD_TOP: i32 = 100;
 // Opening more things at once by mistake would flood the screen.
@@ -362,7 +365,7 @@ impl App {
         let width = self.px(if self.all_pane_buttons() { 142 } else { 42 });
         let panes = rect(view.left - gap - width, 54, view.left - gap, 88);
         let create = rect(panes.left - gap - self.px(42), 54, panes.left - gap, 88);
-        let programs = rect(create.left - gap - self.px(74), 54, create.left - gap, 88);
+        let programs = rect(create.left - gap - self.px(108), 54, create.left - gap, 88);
         Areas {
             card: Self::card(self.hwnd, self.dpi),
             side: RECT { right: side, ..all },
@@ -627,7 +630,7 @@ impl App {
             }
             for id in INSIDE.into_iter().chain(PROGRAMS).chain([CREATE]) {
                 if let Ok(button) = GetDlgItem(Some(self.hwnd), id as i32) {
-                    let enabled = std::path::Path::new(&path).is_absolute();
+                    let enabled = id == SEARCH || std::path::Path::new(&path).is_absolute();
                     let _ = EnableWindow(button, enabled);
                     if id == PIN {
                         let label = if self.sidebar.pinned(&path) {
@@ -743,9 +746,11 @@ impl App {
                 Some(list::Event::Opened) => self.navigated(list),
                 Some(list::Event::Failed(path, error)) => {
                     // Only a folder that was just asked for deserves a message.
-                    if list.hwnd == self.list().hwnd {
+                    if list.path().is_empty() && path != RECENT && std::env::args().len() == 1 {
+                        list.open(RECENT);
+                    } else if list.hwnd == self.list().hwnd {
                         self.failed(&path, error);
-                    } else if list.path().is_empty() {
+                    } else if list.path().is_empty() && path != RECENT {
                         list.open(RECENT);
                     }
                     self.tab_failed(list);
@@ -784,6 +789,7 @@ impl App {
             BACK => self.list().travel(How::Back),
             filter::BUTTON => self.show_filter(true),
             NEXT => self.list().travel(How::Next),
+            SEARCH => toolbox::launch("search", &self.list().path(), &[]),
             CONSOLE => self.console(),
             AGENTS => self.show_agents(AGENTS),
             UP => self.list().up(),
@@ -817,6 +823,10 @@ impl App {
         }
         let key = VIRTUAL_KEY(msg.wParam.0 as u16);
         let ctrl = key_down(VK_CONTROL);
+        if ctrl && key == VK_F && key_down(VK_SHIFT) {
+            toolbox::launch("search", &self.list().path(), &[]);
+            return true;
+        }
         let fields = [self.edit, self.filter.edit, self.jump.field()];
         if key == VK_BACK && ctrl && !msg.hwnd.is_invalid() && fields.contains(&msg.hwnd) {
             erase_word(msg.hwnd);
@@ -856,7 +866,9 @@ impl App {
             match key {
                 VK_RETURN => {
                     let path = text(self.edit);
-                    if path == self.list().path() {
+                    if matches!(path.as_str(), toolbox::SHELF | toolbox::BIG) {
+                        toolbox::launch(&path, &self.list().path(), &[]);
+                    } else if path == self.list().path() {
                         self.address();
                         self.focus_list();
                     } else {
@@ -932,7 +944,9 @@ impl App {
     }
     fn open_selected(&self) {
         if let Some(path) = self.sidebar.selected() {
-            if path == self.list().path() {
+            if matches!(path.as_str(), toolbox::SHELF | toolbox::BIG) {
+                toolbox::launch(&path, &self.list().path(), &[]);
+            } else if path == self.list().path() {
                 self.focus_list();
             } else {
                 self.list().open(&path);
@@ -1542,6 +1556,7 @@ fn main() -> Result<()> {
         OleInitialize(None)?;
     }
     let result = run();
+    toolbox::finish();
     unsafe {
         OleUninitialize();
     }

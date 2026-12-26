@@ -176,11 +176,16 @@ fn follow(letter: u8, drive: HANDLE) {
             match result {
                 Ok(()) if size > 0 => {
                     let changes = parse(&root, &buffer[..size as usize / 4]);
+                    crate::toolbox::index::changed(Some(&changes.any));
                     tell(|place, folder| changes.touch(folder, place.names));
                 }
                 // Too many changes to list them, so everything may be different.
-                Ok(()) => tell(|_, folder| folder.starts_with(&root)),
+                Ok(()) => {
+                    crate::toolbox::index::changed(None);
+                    tell(|_, folder| folder.starts_with(&root));
+                }
                 Err(e) if e.code() == ERROR_NOTIFY_ENUM_DIR.to_hresult() => {
+                    crate::toolbox::index::changed(None);
                     tell(|_, folder| folder.starts_with(&root));
                 }
                 Err(_) => break,

@@ -25,7 +25,11 @@ use std::{
     io,
     path::Path,
     rc::Rc,
-    sync::{Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     time::Instant,
 };
 use windows::{
@@ -52,7 +56,7 @@ const FOLDERS: usize = 64;
 const FILES: usize = 200_000;
 const PICTURES: usize = 256 << 20;
 
-type Files = Rc<Vec<Entry>>;
+type Files = Arc<Vec<Entry>>;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum How {
@@ -89,6 +93,7 @@ enum Answer {
     // one is gone.
     Files(u64, String, How, io::Result<Vec<Entry>>, Option<String>),
     Watching(u64, u32),
+    Sorted(u64, (Sort, bool), Files, Files),
 }
 
 pub enum Event {
@@ -225,6 +230,14 @@ fn drop_watch(handle: u32) {
     }
 }
 
+// List windows share a UI thread. A bitmap is selected into only one DC at a time.
+#[derive(Default)]
+struct VisualCache {
+    known: RefCell<HashMap<Key, Found>>,
+    pictures: RefCell<VecDeque<(Key, usize)>>,
+    picture_bytes: Cell<usize>,
+}
+thread_local! {static VISUALS:Rc<VisualCache>=Rc::default();}
 pub struct List {
     pub hwnd: HWND,
     parent: HWND,
@@ -248,6 +261,7 @@ pub struct List {
     growth: Cell<i32>,
     // The newest navigation, and the one already shown from memory.
     travel: Cell<u64>,
+    live: Arc<AtomicU64>,
     shown: Cell<u64>,
     sender: mpsc::Sender<Answer>,
     receiver: mpsc::Receiver<Answer>,
@@ -261,9 +275,7 @@ pub struct List {
     pool: Pool,
     results: mpsc::Receiver<(Key, Found)>,
     asked: RefCell<HashSet<Key>>,
-    known: RefCell<HashMap<Key, Found>>,
-    pictures: RefCell<VecDeque<(Key, usize)>>,
-    picture_bytes: Cell<usize>,
+    visuals: Rc<VisualCache>,
     // Item to select once it appears, and whether to edit its name then.
     wanted: RefCell<Option<(Rc<HashSet<String>>, bool)>>,
     cut: RefCell<(u32, HashSet<String>)>,
@@ -350,6 +362,7 @@ impl List {
             compact: Cell::new(false),
             growth: Cell::new(0),
             travel: Cell::new(0),
+            live: Arc::default(),
             shown: Cell::new(0),
             sender,
             receiver,
@@ -363,9 +376,7 @@ impl List {
             pool: Pool::new(hwnd, FOUND, found),
             results,
             asked: RefCell::default(),
-            known: RefCell::default(),
-            pictures: RefCell::default(),
-            picture_bytes: Cell::new(0),
+            visuals: VISUALS.with(Clone::clone),
             wanted: RefCell::default(),
             cut: RefCell::default(),
             watching: Cell::new(0),
@@ -465,7 +476,7 @@ impl List {
     }
     #[cfg(test)]
     pub fn idle(&self) -> bool {
-        let known = self.known.borrow();
+        let known = self.visuals.known.borrow();
         self.asked
             .borrow()
             .iter()
@@ -473,7 +484,7 @@ impl List {
     }
     #[cfg(test)]
     pub fn missing(&self) -> usize {
-        let known = self.known.borrow();
+        let known = self.visuals.known.borrow();
         known
             .values()
             .filter(|f| matches!(f, Found::Nothing))
@@ -664,6 +675,7 @@ impl List {
     fn go(&self, path: &str, how: How) {
         let id = self.travel.get() + 1;
         self.travel.set(id);
+        self.live.store(id, Ordering::Relaxed);
         let cached = {
             let cache = self.cache.borrow();
             cache
@@ -671,7 +683,7 @@ impl List {
                 .find(|(p, _)| p == path)
                 .map(|(_, f)| f.clone())
         };
-        self.read(id, path, how);
+        self.read(id, path, how, None);
         if let Some(files) = cached {
             self.shown.set(id);
             self.arrive(path, files, how);
@@ -687,7 +699,7 @@ impl List {
         }
         let path = self.path();
         self.reading.set(Some((self.travel.get(), Instant::now())));
-        self.read(self.travel.get(), &path, How::Refresh);
+        self.read(self.travel.get(), &path, How::Refresh, None);
     }
     // Only the fact of a change matters, but its description must be released.
     pub fn notified(&self, wp: WPARAM, lp: LPARAM) {
@@ -730,7 +742,8 @@ impl List {
         let sorts = self.sorts.borrow();
         sorts.get(path).copied().unwrap_or((Sort::Name, false))
     }
-    fn read(&self, id: u64, path: &str, how: How) {
+    fn read(&self, id: u64, path: &str, how: How, ready: Option<Ready>) {
+        let live = self.live.clone();
         let sender = self.sender.clone();
         let window = self.hwnd.0 as usize;
         let (by, down) = self.sort_of(path);
@@ -738,10 +751,22 @@ impl List {
         std::thread::spawn(move || {
             let _com = shell::Com::new();
             let mut path = path;
-            let mut files = Err(io::ErrorKind::NotFound.into());
-            if let Some(real) = disk::resolve(&path) {
+            let current = || live.load(Ordering::Relaxed) == id;
+            if !current() {
+                return;
+            }
+            let prepared = ready.and_then(|worker| worker.join().ok().flatten());
+            let presorted = prepared.is_some();
+            let mut files = if let Some(list) = prepared {
+                Ok(list)
+            } else if let Some(real) = disk::resolve(&path) {
                 path = real;
-                files = disk::read(&path);
+                disk::read_if(&path, current)
+            } else {
+                Err(io::ErrorKind::NotFound.into())
+            };
+            if !current() {
+                return;
             }
             // The path of a file opens its folder and shows the file there.
             let mut file = None;
@@ -756,9 +781,13 @@ impl List {
                 path = folder;
             }
             if let Ok(files) = &mut files
+                && (!presorted || (by, down) != (Sort::Name, false))
                 && absolute(&path)
             {
                 disk::sort(files, by, down);
+            }
+            if !current() {
+                return;
             }
             // One file of each type that is not known yet.
             let mut seen = HashSet::new();
@@ -810,6 +839,18 @@ impl List {
     pub fn loaded(&self) -> Option<Option<Event>> {
         let answer = self.receiver.try_recv().ok()?;
         Some(match answer {
+            Answer::Sorted(id, order, original, sorted) => {
+                if self.travel.get() == id && self.sort_of(&self.path()) == order {
+                    if Arc::ptr_eq(&original, &self.whole.borrow()) {
+                        self.update(sorted);
+                        self.set_columns();
+                        send(self.hwnd, LVM_ENSUREVISIBLE, 0, 0);
+                    } else {
+                        self.refresh();
+                    }
+                }
+                None
+            }
             Answer::Kinds => {
                 self.repaint();
                 None
@@ -882,21 +923,43 @@ impl List {
     }
     // Opens the first folder with what has been read in the meantime.
     pub fn open_ready(&self, path: &str, ready: Ready) {
-        let start = std::time::Instant::now();
-        while !ready.is_finished() && start.elapsed().as_millis() < 20 {
-            std::thread::sleep(std::time::Duration::from_millis(1));
+        let id = self.travel.get() + 1;
+        self.travel.set(id);
+        self.live.store(id, Ordering::Relaxed);
+        if !ready.is_finished() || self.sort_of(path) != (Sort::Name, false) {
+            self.read(id, path, How::New, Some(ready));
+            return;
         }
-        if ready.is_finished()
-            && let Ok(Some(files)) = ready.join()
-        {
-            let mut files = self.weigh(path, files);
-            let (by, down) = self.sort_of(path);
-            if (by, down) != (Sort::Name, false) {
-                disk::sort(&mut files, by, down);
+        let Ok(Some(files)) = ready.join() else {
+            self.read(id, path, How::New, None);
+            return;
+        };
+        let files: Files = self.weigh(path, files).into();
+        self.arrive(path, files.clone(), How::New);
+        if let Some(app) = app() {
+            app.navigated(self);
+        }
+        let sender = self.sender.clone();
+        let window = self.hwnd.0 as usize;
+        let path = path.to_string();
+        std::thread::spawn(move || {
+            let _com = shell::Com::new();
+            if learn(files.iter()) && sender.send(Answer::Kinds).is_ok() {
+                post(window, LOADED);
             }
-            self.remember(path, files.into());
-        }
-        self.open(path);
+            if absolute(&path) {
+                let handle = if watch::covers(&path) {
+                    0
+                } else {
+                    watch(window, &path)
+                };
+                if sender.send(Answer::Watching(id, handle)).is_ok() {
+                    post(window, LOADED);
+                } else {
+                    drop_watch(handle);
+                }
+            }
+        });
     }
     fn remember(&self, path: &str, files: Files) {
         let mut cache = self.cache.borrow_mut();
@@ -1112,10 +1175,10 @@ impl List {
             return files;
         }
         let matches = |f: &&Entry| {
-            let name = disk::fold(&f.name);
+            let name = f.folded();
             parts.iter().all(|part| name.contains(part))
         };
-        Rc::new(files.iter().filter(matches).cloned().collect())
+        Arc::new(files.iter().filter(matches).cloned().collect())
     }
     pub fn set_filter(&self, text: &str) {
         let parts = disk::fold(&text.replace('*', " "));
@@ -1358,7 +1421,23 @@ impl List {
         looks::set_sort(&path, by, down);
         self.sorts.borrow_mut().insert(path, (by, down));
         let mut files = self.whole.borrow().clone();
-        disk::sort(Rc::<Vec<Entry>>::make_mut(&mut files), by, down);
+        if files.len() >= 1500 {
+            let id = self.travel.get();
+            let sender = self.sender.clone();
+            let window = self.hwnd.0 as usize;
+            std::thread::spawn(move || {
+                let mut out = files.as_ref().clone();
+                disk::sort(&mut out, by, down);
+                if sender
+                    .send(Answer::Sorted(id, (by, down), files, out.into()))
+                    .is_ok()
+                {
+                    post(window, LOADED);
+                }
+            });
+            return;
+        }
+        disk::sort(Arc::<Vec<Entry>>::make_mut(&mut files), by, down);
         self.update(files);
         self.set_columns();
         send(self.hwnd, LVM_ENSUREVISIBLE, 0, 0);
@@ -1410,7 +1489,7 @@ impl List {
     fn fact(&self, entry: &Entry, path: String, need: Need) -> Key {
         let key = (path, entry.time, need);
         if !entry.remote()
-            && !self.known.borrow().contains_key(&key)
+            && !self.visuals.known.borrow().contains_key(&key)
             && self.asked.borrow_mut().insert(key.clone())
         {
             self.pool.ask(key.clone());
@@ -1420,22 +1499,33 @@ impl List {
     pub fn found(&self) {
         let mut any = false;
         while let Ok((key, found)) = self.results.try_recv() {
+            self.asked.borrow_mut().remove(&key);
             any = true;
+            if self.visuals.known.borrow().contains_key(&key) {
+                continue;
+            }
             if let Found::Picture(picture) = &found {
                 let bytes = (picture.width * picture.height * 4) as usize;
-                self.picture_bytes.set(self.picture_bytes.get() + bytes);
-                let mut pictures = self.pictures.borrow_mut();
+                self.visuals
+                    .picture_bytes
+                    .set(self.visuals.picture_bytes.get() + bytes);
+                let mut pictures = self.visuals.pictures.borrow_mut();
                 pictures.push_back((key.clone(), bytes));
-                while self.picture_bytes.get() > PICTURES {
+                while self.visuals.picture_bytes.get() > PICTURES {
                     let Some((old, bytes)) = pictures.pop_front() else {
                         break;
                     };
-                    self.picture_bytes.set(self.picture_bytes.get() - bytes);
-                    self.known.borrow_mut().remove(&old);
-                    self.asked.borrow_mut().remove(&old);
+                    self.visuals
+                        .picture_bytes
+                        .set(self.visuals.picture_bytes.get() - bytes);
+                    self.visuals.known.borrow_mut().remove(&old);
                 }
             }
-            self.known.borrow_mut().insert(key, found);
+            let mut cache = self.visuals.known.borrow_mut();
+            if cache.len() > 50_000 {
+                cache.retain(|_, v| matches!(v, Found::Picture(_)));
+            }
+            cache.insert(key, found);
         }
         if any {
             self.repaint();
@@ -1460,7 +1550,7 @@ impl List {
         }
         if !entry.folder && OWN.contains(&end.as_str()) {
             let key = self.fact(entry, path.into(), Need::Icon(size));
-            match self.known.borrow().get(&key) {
+            match self.visuals.known.borrow().get(&key) {
                 Some(Found::Picture(picture)) => {
                     blit(dc, picture, at.0, at.1, faint);
                     if link {
@@ -1493,7 +1583,7 @@ impl List {
             }
             Length if entry.has_length() => {
                 let key = self.fact(entry, self.full(entry), Need::Length);
-                match self.known.borrow().get(&key) {
+                match self.visuals.known.borrow().get(&key) {
                     Some(Found::Length(ticks)) => disk::length(*ticks),
                     _ => String::new(),
                 }
@@ -1660,8 +1750,27 @@ impl List {
         let end = entry.extension();
         let key = (icons::shape(entry).has_thumbnail() && !end.is_empty() && end != "lnk")
             .then(|| self.fact(entry, path.clone(), Need::Thumbnail(size)));
-        let known = self.known.borrow();
+        let known = self.visuals.known.borrow();
+        let mut info = String::new();
         if let Some(Found::Picture(picture)) = key.and_then(|key| known.get(&key)) {
+            // Deliver the thumbnail first. Only request details for visible large tiles or hover.
+            let large = size >= self.px(96);
+            if large || back == theme::FROST {
+                info.clone_from(&picture.info);
+                if info.is_empty() {
+                    let details = self.fact(entry, path.clone(), Need::Metadata);
+                    if let Some(Found::Metadata(label)) = known.get(&details) {
+                        info.clone_from(label);
+                    }
+                }
+                if size >= self.px(160) && !info.is_empty() {
+                    if entry.size < 1048576 {
+                        info.push_str(&format!(" · {} KB", entry.size.div_ceil(1024)));
+                    } else {
+                        info.push_str(&format!(" · {:.1} MB", entry.size as f64 / 1048576.0));
+                    }
+                }
+            }
             blit(
                 dc,
                 picture,
@@ -1688,8 +1797,20 @@ impl List {
         };
         unsafe {
             let old = SelectObject(dc, fonts.tree.into());
-            SetTextColor(dc, if faint { theme::MUTED } else { theme::INK });
             SetBkMode(dc, TRANSPARENT);
+            if !info.is_empty() {
+                let mut row = area;
+                row.top += self.px(18);
+                area.bottom = row.top;
+                SetTextColor(dc, theme::MUTED);
+                DrawTextW(
+                    dc,
+                    &mut info.encode_utf16().collect::<Vec<_>>(),
+                    &mut row,
+                    DT_CENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+                );
+            }
+            SetTextColor(dc, if faint { theme::MUTED } else { theme::INK });
             DrawTextW(
                 dc,
                 &mut text,

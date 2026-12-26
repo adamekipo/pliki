@@ -22,6 +22,10 @@ use windows::{
     core::{Error, HRESULT, HSTRING, Interface, PCSTR, PCWSTR, PSTR, Result, s, w},
 };
 
+const SHELF: usize = 31;
+const SVG_PNG: usize = 34;
+const LIMIT: usize = 33;
+const FORMAT: usize = 40;
 const OPEN: usize = 1;
 const NEW_TAB: usize = 26;
 const OPEN_WITH: usize = 2;
@@ -77,7 +81,13 @@ impl Popup {
     }
     // Virtual places list files kept elsewhere, so nothing there can be
     // renamed, moved or deleted by accident.
-    fn build(count: usize, directory: bool, real: bool, undo: Option<&str>) -> Result<Self> {
+    fn build(
+        chosen: &[(String, bool)],
+        directory: bool,
+        real: bool,
+        undo: Option<&str>,
+    ) -> Result<Self> {
+        let count = chosen.len();
         let menu = Self(unsafe { CreatePopupMenu()? });
         if count > 0 {
             if count == 1 {
@@ -91,6 +101,46 @@ impl Popup {
                     menu.line(RENAME, "Zmień nazwę\tF2")?;
                 }
             }
+            if real && count > 1 {
+                menu.line(RENAME, "Zmień nazwy…\tF2")?;
+            }
+            let all = |types: &str| {
+                chosen.iter().all(|(p, d)| {
+                    !d && Path::new(p)
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| {
+                            types.split_whitespace().any(|t| t.eq_ignore_ascii_case(e))
+                        })
+                })
+            };
+            let images = all("png jpg jpeg bmp webp avif tif tiff");
+            if all("svg") {
+                menu.line(SVG_PNG, "Konwertuj do PNG")?;
+            }
+            if images {
+                let sub = Self(unsafe { CreatePopupMenu()? });
+                for (i, f) in crate::toolbox::FORMATS.iter().enumerate() {
+                    if !all(f) {
+                        sub.line(FORMAT + i, f)?;
+                    }
+                }
+                unsafe {
+                    AppendMenuW(menu.0, MF_POPUP, sub.0.0 as usize, w!("Konwertuj do"))?;
+                }
+                std::mem::forget(sub);
+            }
+            if images || all("mp4 mov avi mkv webm m4v wmv") {
+                menu.line(
+                    LIMIT,
+                    if images {
+                        "Zmniejsz do… (WebP)"
+                    } else {
+                        "Zmniejsz do… (MP4)"
+                    },
+                )?;
+            }
+            menu.line(SHELF, "Dodaj do półki")?;
             if real && (directory || count > 1) {
                 menu.line(WEIGH, "Policz rozmiary folderów\tCtrl+Shift+S")?;
             }
@@ -126,7 +176,14 @@ impl Popup {
         } else {
             menu.line(CREATE, "Nowy folder\tCtrl+Shift+N")?;
             menu.line(WEIGH, "Policz rozmiary folderów\tCtrl+Shift+S")?;
-            menu.line(PASTE, "Wklej\tCtrl+V")?;
+            menu.line(
+                PASTE,
+                if crate::toolbox::bitmap() {
+                    "Wklej jako PNG\tCtrl+V"
+                } else {
+                    "Wklej\tCtrl+V"
+                },
+            )?;
             if let Some(undo) = undo {
                 menu.line(UNDO, &format!("Cofnij {undo}\tCtrl+Z"))?;
             }
@@ -207,7 +264,7 @@ fn undo(app: &App) {
 
 // Changes the name at once. False leaves everything as it was, for Windows to
 // explain: a taken or wrong name, missing rights or a folder it looks after.
-fn rename_now(path: &str, name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or_default().trim_end();
     let port = |kind: &str| {
         let head = stem
@@ -220,6 +277,12 @@ fn rename_now(path: &str, name: &str) -> bool {
         .any(|word| stem.eq_ignore_ascii_case(word));
     let wrong = |c: char| c < ' ' || r#"\/:*?"<>|"#.contains(c);
     if name.contains(wrong) || name.ends_with([' ', '.']) || device || port("com") || port("lpt") {
+        return false;
+    }
+    !name.is_empty()
+}
+fn rename_now(path: &str, name: &str) -> bool {
+    if !valid_name(name) {
         return false;
     }
     let looks = FILE_ATTRIBUTE_READONLY.0 | FILE_ATTRIBUTE_SYSTEM.0;
@@ -336,6 +399,15 @@ pub(crate) fn execute(app: &App, id: usize) -> Result<()> {
             shell::invoke(&shell::menu(&[dir])?, s!("properties"), hwnd)?
         }
         COPY_PATH if paths.is_empty() => app.action(crate::COPY)?,
+        PASTE if real && crate::toolbox::bitmap() => {
+            let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+            let name = format!(
+                "Obraz {:04}-{:02}-{:02} {:02}-{:02}-{:02}-{:03}.png",
+                t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds
+            );
+            crate::toolbox::launch("png", &dir, std::slice::from_ref(&name));
+            list.want(vec![name], true);
+        }
         PASTE if real => paste(app, dir)?,
         WEIGH if real => weigh(app, dir),
         UNDO => undo(app),
@@ -345,6 +417,10 @@ pub(crate) fn execute(app: &App, id: usize) -> Result<()> {
             list.refresh();
         }
         _ if paths.is_empty() => {}
+        SVG_PNG => crate::toolbox::launch("svg", &dir, &paths),
+        SHELF => crate::toolbox::launch(crate::toolbox::SHELF, &dir, &paths),
+        LIMIT => crate::toolbox::launch("limit", &dir, &paths),
+        FORMAT..=43 => crate::toolbox::launch(crate::toolbox::FORMATS[id - FORMAT], &dir, &paths),
         NEW_TAB => {
             if paths.len() > crate::MANY && !app.agrees(paths.len()) {
                 return Ok(());
@@ -382,6 +458,7 @@ pub(crate) fn execute(app: &App, id: usize) -> Result<()> {
             jobs::to_clipboard(hwnd, &paths, true)?;
             app.mark_cut(&paths);
         }
+        RENAME if paths.len() > 1 => crate::toolbox::launch("rename", &dir, &paths),
         RENAME => list.rename(),
         RECYCLE | ERASE => remove(app, &paths, id == ERASE, true)?,
         ZIP_OPEN | ZIP_ADD => archive(&paths, id == ZIP_ADD)?,
@@ -539,7 +616,7 @@ fn popup(app: &App, lp: LPARAM) -> Result<()> {
         return system(app, point, &paths, &dir);
     }
     let menu = Popup::build(
-        chosen.len(),
+        &chosen,
         chosen.len() == 1 && chosen[0].1,
         real,
         app.jobs.label(),

@@ -1,6 +1,6 @@
 # Pliki
 
-A fast file explorer for Windows, written in Rust. One 1.6 MB file, no administrator rights, no internet connection.
+A fast file explorer for Windows, written in Rust. Runs without administrator rights or an internet connection.
 
 ### [⬇ Download the installer for Windows (64-bit)](https://github.com/adamekipo/pliki/releases/latest/download/Pliki-instalator-x64.exe)
 
@@ -93,10 +93,10 @@ Copy, cut, paste, drag and drop, rename with F2, undo with Ctrl+Z, the Recycle B
 
 ## Where the speed comes from
 
-- **The window never waits for the disk.** Background threads read folders, thumbnails and file details. The window only draws.
+- **Background loading.** Pliki reads directories, loads thumbnails and sorts large folders on background threads.
 - **It draws what you can see.** In a folder with 5,000 files that is about 25 rows. The list, the tree, the icons and the rename field are drawn by Pliki, not by Windows controls.
 - **It copies files itself.** Four threads copy at the same time, without a separate round of shell calls for each file. Name conflicts, locked files, system folders and network drives go to Windows, which asks its usual questions.
-- **It reads photos itself.** If a photo has a small copy inside, Pliki shows that one. If not, it scales the photo down while reading it, on all processor threads.
+- **It reads photos itself.** If a photo has a small copy inside, Pliki shows that one. If not, it scales the photo down while reading it. Panes in a window share a thumbnail cache and worker pool.
 - **Icons are ready in memory.** Windows Explorer asks other programs for icons and overlays. Pliki draws its own set.
 - **No fade when a window opens.** The Windows animation alone takes about a quarter of a second.
 
@@ -110,6 +110,13 @@ A newer version installs over the old one. You can uninstall Pliki in Windows Se
 
 Pliki sends nothing. History and favourites stay in `%LOCALAPPDATA%\ExplorerRust`.
 
+### File tools
+
+- Ctrl+Shift+F searches by filename. Largest Files in the sidebar lists up to 500 results. Search and Largest Files share an index for each scope. The local drive index stores paths and sizes in %LOCALAPPDATA%\ExplorerRust and refreshes in the background.
+- Drag items from multiple folders onto the shelf. Drag them out together or create a ZIP with an installed copy of 7-Zip.
+- Press F2 on a selection to preview a batch rename. Paste a clipboard image with Ctrl+V to save a PNG and edit its name.
+- Right-click images to convert them or set a size limit. JPG, PNG, WebP and SVG to PNG are built in. AVIF requires FFmpeg on PATH. Video compression also requires FFprobe.
+
 ## Good to know
 
 - Pliki was built and tested on 64-bit Windows 10. It hasn't been tested on Windows 11.
@@ -122,7 +129,7 @@ All shortcuts and features are described in [docs/prototyp.md](docs/prototyp.md)
 
 ## Build from source
 
-You need Rust and Visual Studio Build Tools with the C++ tools.
+You need Rust and Visual Studio Build Tools with the C++ tools to compile libwebp.
 
 ```powershell
 cargo build --release

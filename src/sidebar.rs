@@ -134,6 +134,8 @@ impl Sidebar {
         let mut tree = Tree::default();
         tree.add(None, "Ulubione", String::new());
         tree.add(None, RECENT, RECENT.into());
+        tree.add(None, "Półka", crate::toolbox::SHELF.into());
+        tree.add(None, "Największe pliki", crate::toolbox::BIG.into());
         let shortcuts = tree.add(None, "Foldery", String::new());
         for (name, id) in [
             ("Pulpit", FOLDERID_Desktop),
@@ -444,7 +446,7 @@ impl Sidebar {
     fn path_at(&self, point: POINT) -> Option<String> {
         let spot = self.spot(point)?;
         let path = self.tree.borrow().nodes[spot.id].path.clone();
-        (!path.is_empty()).then_some(path)
+        (!path.is_empty() && !path.starts_with("::")).then_some(path)
     }
     // The chosen row, for a menu asked for with the keyboard.
     fn caret_point(&self) -> POINT {
@@ -694,6 +696,10 @@ impl Sidebar {
             "\u{e735}"
         } else if root && id == tree.drives {
             "\u{e7f4}"
+        } else if node.path == crate::toolbox::SHELF {
+            "\u{e8fd}"
+        } else if node.path == crate::toolbox::BIG {
+            "\u{e9d9}"
         } else if id == LAST {
             "\u{e81c}"
         } else if node.parent == Some(tree.drives) {

@@ -1,5 +1,5 @@
 // Turns a file into something to look at. Runs on background threads only.
-use super::{image, markdown};
+use super::{image, markdown, svg};
 use crate::{
     disk::Entry,
     shell::Com,
@@ -89,6 +89,11 @@ pub fn load(path: &str, entry: &Entry, room: SIZE, page: u32) -> Content {
         return Content::Text(text, cut);
     }
     let _com = Com::new();
+    if end == "svg"
+        && let Some((picture, w, h)) = svg::read(path, room)
+    {
+        return Content::Picture(picture, format!("{w} × {h}"));
+    }
     if IMAGES.contains(&end)
         && let Ok((picture, w, h)) = image::read(path, room)
     {

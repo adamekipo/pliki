@@ -112,6 +112,7 @@ fn window() -> Result<()> {
         ("1.txt", "Zażółć\ngęślą".as_bytes().to_vec()),
         ("2.bmp", picture()),
         ("3.pdf", document()),
+        ("3a.svg", br##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><rect width="200" height="100" fill="#245ac8"/></svg>"##.to_vec()),
         ("4.wav", silence()),
         ("5.mp3", b"to nie jest dzwiek".to_vec()),
         ("6.bin", vec![0; 1000]),
@@ -123,7 +124,7 @@ fn window() -> Result<()> {
     }
     let hwnd = create(&dir)?;
     let a = app().unwrap();
-    pump_until("folder", || a.list().path() == dir && count(&a) == 6);
+    pump_until("folder", || a.list().path() == dir && count(&a) == 7);
     let press = |key: VIRTUAL_KEY| {
         dispatch(&MSG {
             hwnd: a.list().hwnd,
@@ -158,6 +159,9 @@ fn window() -> Result<()> {
     shows("3.pdf: strona 1 z 2");
     press(VK_NEXT);
     println!("OK: strony PDF");
+    press(VK_DOWN);
+    shows("3a.svg: obraz true 200 × 100");
+    println!("OK: podgląd SVG");
     press(VK_DOWN);
     shows("4.wav: gra true, błąd false");
     println!("OK: dźwięk gra");

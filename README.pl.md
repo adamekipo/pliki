@@ -1,6 +1,6 @@
 # Pliki
 
-Szybki eksplorator plików dla Windows, napisany w Rust. Jeden plik 1,6 MB, bez uprawnień administratora i bez łączenia się z internetem.
+Szybki eksplorator plików dla Windows, napisany w Rust. Działa bez uprawnień administratora i bez łączenia się z internetem.
 
 ### [⬇ Pobierz instalator dla Windows (64-bit)](https://github.com/adamekipo/pliki/releases/latest/download/Pliki-instalator-x64.exe)
 
@@ -85,10 +85,10 @@ Kopiowanie, wycinanie, wklejanie, przeciąganie, zmiana nazwy pod F2, cofanie po
 
 ## Skąd ta szybkość
 
-- **Okno nigdy nie czeka na dysk.** Foldery, miniatury i szczegóły plików czytają wątki w tle. Okno tylko rysuje.
+- **Odczyt w tle.** Podczas otwierania folderu program czyta listę plików i przygotowuje miniatury w tle. W dużych folderach zmiana sortowania również odbywa się w tle.
 - **Rysuje to, co widać.** W folderze z 5000 plików to ok. 25 wierszy. Listę, drzewo, ikony i pole zmiany nazwy rysują Pliki, a nie kontrolki Windows.
 - **Samo kopiuje pliki.** Cztery wątki kopiują jednocześnie, bez osobnej serii wywołań powłoki dla każdego pliku. Zajęte nazwy, zablokowane pliki, foldery systemowe i dyski sieciowe przejmuje Windows ze swoimi pytaniami.
-- **Samo czyta zdjęcia.** Jeśli zdjęcie ma w środku małą kopię, program pokazuje ją. Jeśli nie, zmniejsza zdjęcie już przy odczycie, na wszystkich wątkach procesora.
+- **Samo czyta zdjęcia.** Jeśli zdjęcie ma w środku małą kopię, program pokazuje ją. Jeśli nie, zmniejsza zdjęcie już przy odczycie. Panele w jednym oknie współdzielą pamięć miniatur i pulę wątków.
 - **Ikony są gotowe w pamięci.** Eksplorator pyta inne programy o ikony i znaczniki. Pliki rysują własny zestaw.
 - **Okno pojawia się od razu.** Sama animacja Windows trwa ok. ćwierć sekundy.
 
@@ -102,6 +102,13 @@ Nowsza wersja instaluje się na starszej. Program odinstalujesz w Ustawieniach W
 
 Pliki niczego nie wysyłają. Historia i ulubione zostają w `%LOCALAPPDATA%\ExplorerRust`.
 
+### Narzędzia do plików
+
+- Ctrl+Shift+F szuka plików po nazwie. „Największe pliki” w lewym panelu pokazują do 500 wyników. Wyszukiwanie i ranking korzystają ze wspólnego indeksu dla tego samego zakresu. Indeks dysków lokalnych zapisuje ścieżki i rozmiary w %LOCALAPPDATA%\ExplorerRust i odświeża je w tle.
+- Przeciągnij pliki z kilku folderów na „Półkę”. Możesz je przeciągnąć dalej lub spakować do ZIP przez zainstalowany 7-Zip.
+- F2 na grupie otwiera podgląd zmiany nazw. Ctrl+V z obrazem w schowku tworzy PNG i pozwala od razu wpisać nazwę.
+- Menu obrazów pozwala konwertować i ograniczać rozmiar. JPG, PNG, WebP i eksport SVG do PNG działają w aplikacji. Do AVIF potrzebujesz FFmpeg w PATH, a do filmów także FFprobe.
+
 ## Warto wiedzieć
 
 - Program powstał i był testowany na 64-bitowym Windows 10. Na Windows 11 nie był sprawdzany.
@@ -114,7 +121,7 @@ Wszystkie skróty i funkcje opisuje [docs/prototyp.md](docs/prototyp.md).
 
 ## Budowanie ze źródeł
 
-Potrzebujesz Rust oraz Visual Studio Build Tools z narzędziami C++.
+Potrzebujesz Rust i Visual Studio Build Tools z narzędziami C++ do kompilacji libwebp.
 
 ```powershell
 cargo build --release

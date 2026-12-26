@@ -42,8 +42,21 @@ pub struct Entry {
     // A favourite on the page of recent places.
     pub pinned: bool,
     key: Vec<u8>,
+    folded: String,
 }
 impl Entry {
+    pub fn set_name(&mut self, new: &str) {
+        self.name = new.into();
+        self.key = sort_key(new);
+        self.folded = fold(new);
+    }
+    pub fn folded(&self) -> std::borrow::Cow<'_, str> {
+        if self.folded.is_empty() {
+            std::borrow::Cow::Owned(fold(&self.name))
+        } else {
+            std::borrow::Cow::Borrowed(&self.folded)
+        }
+    }
     pub fn hidden(&self) -> bool {
         self.attributes & HIDDEN != 0
     }
@@ -125,6 +138,7 @@ fn add_keys(entries: &mut [Entry]) {
     let fill = |part: &mut [Entry]| {
         for entry in part {
             entry.key = sort_key(&entry.name);
+            entry.folded = fold(&entry.name);
         }
     };
     // Below this size starting threads costs more than it saves.
@@ -174,7 +188,7 @@ pub fn wide_path(path: &str) -> String {
     }
 }
 
-fn folder(path: &str) -> io::Result<Vec<Entry>> {
+fn folder(path: &str, live: impl Fn() -> bool) -> io::Result<Vec<Entry>> {
     let (hidden, system) = (SHOW_HIDDEN.load(Relaxed), SHOW_SYSTEM.load(Relaxed));
     let mask = format!(r"{}\*", wide_path(path).trim_end_matches('\\'));
     let mut data = WIN32_FIND_DATAW::default();
@@ -195,6 +209,10 @@ fn folder(path: &str) -> io::Result<Vec<Entry>> {
             Err(e) => return Err(io::Error::from_raw_os_error(e.code().0 & 0xffff)),
         };
         loop {
+            if entries.len().is_multiple_of(256) && !live() {
+                let _ = FindClose(find);
+                return Err(io::ErrorKind::Interrupted.into());
+            }
             let end = data.cFileName.iter().position(|c| *c == 0).unwrap_or(260);
             let name = &data.cFileName[..end];
             let flags = data.dwFileAttributes;
@@ -210,6 +228,7 @@ fn folder(path: &str) -> io::Result<Vec<Entry>> {
                     free: 0,
                     time: ticks(data.ftLastWriteTime),
                     pinned: false,
+                    folded: String::new(),
                     key: Vec::new(),
                 });
             }
@@ -239,6 +258,7 @@ fn place(name: String, target: String) -> Entry {
         free: 0,
         time: 0,
         pinned: false,
+        folded: String::new(),
         key: Vec::new(),
     }
 }
@@ -310,10 +330,13 @@ fn recent() -> Vec<Entry> {
 }
 
 pub fn read(path: &str) -> io::Result<Vec<Entry>> {
+    read_if(path, || true)
+}
+pub fn read_if(path: &str, live: impl Fn() -> bool) -> io::Result<Vec<Entry>> {
     match path {
         PC => Ok(computer()),
         RECENT => Ok(recent()),
-        _ => folder(path),
+        _ => folder(path, live),
     }
 }
 
@@ -480,6 +503,7 @@ fn sorts_like_a_person() {
         folder,
         size,
         target: None,
+        folded: String::new(),
         key: sort_key(name),
         ..place(name.into(), String::new())
     };

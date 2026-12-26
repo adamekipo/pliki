@@ -9,7 +9,7 @@ use std::{
         mpsc::{Sender, channel},
     },
     thread::JoinHandle,
-    time::{Duration, SystemTime},
+    time::SystemTime,
 };
 use windows::{
     Win32::{Storage::FileSystem::GetLogicalDrives, System::Com::*, UI::Shell::*},
@@ -101,12 +101,12 @@ fn visit(all: &mut Vec<Use>, path: &str, folder: bool, now: u64) {
 }
 
 #[cfg(test)]
-fn storage() -> PathBuf {
+pub(crate) fn storage() -> PathBuf {
     PathBuf::from(std::env::var_os("EXPLORER_TEST_ROOT").unwrap()).join("settings")
 }
 
 #[cfg(not(test))]
-fn storage() -> PathBuf {
+pub(crate) fn storage() -> PathBuf {
     PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA")).join("ExplorerRust")
 }
 
@@ -125,6 +125,9 @@ pub fn save(name: &str, data: &[u8]) -> io::Result<()> {
 pub fn forget() {
     let _ = fs::remove_file(storage().join(HIDDEN));
     for name in [
+        "shelf.txt",
+        "shelf.lock",
+        crate::toolbox::index::CACHE,
         "favorites.json",
         "visits.json",
         "history.json",
@@ -151,15 +154,8 @@ pub fn closed(path: &str) {
 }
 pub fn last_closed() -> Option<String> {
     let path: String = serde_json::from_slice(&load("last.json")).ok()?;
-    if !Path::new(&path).is_absolute() {
-        return Some(path);
-    }
-    // A sleeping network drive must not hold up the start.
-    let (sender, answer) = channel();
-    let folder = path.clone();
-    std::thread::spawn(move || sender.send(Path::new(&folder).is_dir()));
-    let there = answer.recv_timeout(Duration::from_millis(500));
-    there.unwrap_or(false).then_some(path)
+    // Validation belongs to the first background read, not the startup thread.
+    (!path.is_empty()).then_some(path)
 }
 
 pub fn remove(name: &str) {

@@ -3,6 +3,7 @@ pub mod image;
 mod load;
 mod markdown;
 mod play;
+pub mod svg;
 
 use crate::{
     App, app, client,

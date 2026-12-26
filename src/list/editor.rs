@@ -186,7 +186,7 @@ impl List {
         for files in [&self.files, &self.whole] {
             let mut files = files.borrow_mut();
             if let Some(i) = files.iter().position(|f| self.full(f) == old) {
-                Rc::make_mut(&mut files)[i].name = new.into();
+                Arc::make_mut(&mut files)[i].set_name(new);
                 found = true;
             }
         }

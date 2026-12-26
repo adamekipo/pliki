@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 $version = ([regex]'(?m)^version = "(.+?)"').Match((Get-Content -Raw "$PSScriptRoot\..\Cargo.toml")).Groups[1].Value
 $setup = (Resolve-Path "$PSScriptRoot\..\Wydania\Pliki-instalator-$version.exe").Path
-$run = Start-Process $setup -ArgumentList '--update' -Wait -PassThru
+$run = Start-Process $setup -ArgumentList '--update' -Wait -PassThru -WindowStyle Hidden
 $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Pliki'
 $exe = Join-Path $entry.InstallLocation 'Pliki.exe'
 "kod wyjścia: $($run.ExitCode)"

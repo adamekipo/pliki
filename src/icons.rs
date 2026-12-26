@@ -340,6 +340,7 @@ fn sketch(pen: &Pencil, shape: Shape) {
 
 fn make(shape: Shape, size: i32) -> Picture {
     let empty = Picture {
+        info: String::new(),
         bitmap: HBITMAP::default(),
         width: 0,
         height: 0,

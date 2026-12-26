@@ -158,6 +158,7 @@ pub enum Zone {
     List,
     Tabs,
     Tree,
+    Shelf,
 }
 // Holding files over a tab this long shows its folder.
 const PAUSE: Duration = Duration::from_millis(600);
@@ -167,6 +168,7 @@ pub struct Target {
     hwnd: HWND,
     zone: Zone,
     // The tab under the files and since when.
+    shelf: Cell<bool>,
     tab: Cell<Option<(usize, Instant)>>,
     helper: Option<IDropTargetHelper>,
     data: RefCell<Option<IDataObject>>,
@@ -184,6 +186,7 @@ impl Target {
             Self {
                 hwnd,
                 zone,
+                shelf: Cell::default(),
                 tab: Cell::default(),
                 helper: CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok(),
                 data: RefCell::default(),
@@ -211,11 +214,15 @@ impl Target {
                     }
                 }
                 Zone::Tabs => drop(app.tab_under(None)),
+                Zone::Shelf => {}
                 Zone::Tree => drop(app.sidebar.drag_over(None)),
             }
         }
     }
     fn place(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL) -> Option<String> {
+        if self.zone == Zone::Shelf {
+            return Some(crate::toolbox::SHELF.into());
+        }
         let app = app()?;
         let mut point = POINT { x: pt.x, y: pt.y };
         unsafe {
@@ -224,10 +231,14 @@ impl Target {
         let target = match self.zone {
             Zone::List => self.over_list(&app, point)?,
             Zone::Tabs => self.over_tabs(&app, point)?,
+            Zone::Shelf => unreachable!(),
             Zone::Tree => app.sidebar.drag_over(Some(point))?,
         };
         // The menu of the right button can make a copy in the same folder.
         let copying = keys.0 & (MK_CONTROL.0 | MK_RBUTTON.0) != 0;
+        if target == crate::toolbox::SHELF {
+            return Some(target);
+        }
         let fine = Path::new(&target).is_absolute() && !pointless(&app.dragged(), &target, copying);
         fine.then_some(target)
     }
@@ -264,6 +275,15 @@ impl Target {
     }
     fn over(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) {
         let place = self.place(keys, pt);
+        self.shelf
+            .set(place.as_deref() == Some(crate::toolbox::SHELF));
+        if self.shelf.get() {
+            self.leave();
+            unsafe {
+                *effect &= DROPEFFECT_COPY;
+            }
+            return;
+        }
         unsafe {
             let allowed = *effect;
             *effect = DROPEFFECT_NONE;
@@ -361,6 +381,20 @@ impl IDropTarget_Impl for Target_Impl {
         }
         unsafe {
             *effect = DROPEFFECT_NONE;
+        }
+        if self.shelf.replace(false) {
+            self.data.take();
+            self.unmark();
+            if let Some(data) = data.as_ref() {
+                let paths = files(data);
+                if !paths.is_empty() && allowed.contains(DROPEFFECT_COPY) {
+                    crate::toolbox::launch(crate::toolbox::SHELF, "", &paths);
+                    unsafe {
+                        *effect = DROPEFFECT_COPY;
+                    }
+                }
+            }
+            return Ok(());
         }
         let target = self.folder.take();
         self.data.take();

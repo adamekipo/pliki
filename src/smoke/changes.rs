@@ -36,6 +36,69 @@ fn busy(label: &str, mut ready: impl FnMut() -> bool) -> f64 {
     longest
 }
 
+#[test]
+#[ignore = "test_workspace.ps1 -Large, separate Windows clipboard"]
+fn sort_and_png() -> Result<()> {
+    isolated("smoke::changes::sort_and_png", || {
+        use windows::Win32::System::DataExchange::*;
+        let base = root();
+        assert!(
+            std::path::Path::new(&base)
+                .join(".explorer-test-workspace")
+                .is_file()
+        );
+        let dir = format!(r"{base}\5000 plikow");
+        let (hwnd, a) = begin(&dir)?;
+        pump_until("all", || count(&a) == 5000);
+        wait(200);
+        a.list().pick(&["plik-0040.txt"]);
+        let click = || {
+            let notification = NMLISTVIEW {
+                hdr: NMHDR {
+                    hwndFrom: a.list().hwnd,
+                    code: LVN_COLUMNCLICK,
+                    ..Default::default()
+                },
+                iSubItem: 0,
+                ..Default::default()
+            };
+            a.list()
+                .notify(LPARAM(&notification as *const _ as isize), &a.fonts);
+        };
+        click();
+        pump_until("descending", || a.list().names()[0] == "plik-5000.txt");
+        assert!(selected(&a).ends_with("plik-0040.txt"));
+        click();
+        pump_until("ascending", || a.list().names()[0] == "plik-0001.txt");
+        click();
+        let empty = format!(r"{base}\Pusty folder");
+        a.list().open(&empty);
+        pump_until("empty", || a.list().path() == empty && count(&a) == 0);
+        wait(150);
+        assert_eq!(count(&a), 0);
+        unsafe {
+            let dc = GetDC(None);
+            let bitmap = CreateCompatibleBitmap(dc, 17, 13);
+            ReleaseDC(None, dc);
+            assert!(!bitmap.is_invalid());
+            OpenClipboard(Some(hwnd))?;
+            EmptyClipboard()?;
+            SetClipboardData(CF_BITMAP.0.into(), Some(HANDLE(bitmap.0)))?;
+            CloseClipboard()?;
+        }
+        assert!(toolbox::bitmap());
+        menu::execute(&a, menu::PASTE)?;
+        pump_until("PNG inline rename", || a.list().editing());
+        toolbox::finish();
+        let path = std::path::Path::new(&empty).join(&a.list().names()[0]);
+        assert_eq!(::image::image_dimensions(path).unwrap(), (17, 13));
+        a.list().end_edit(false);
+        drop(a);
+        finish(hwnd);
+        Ok(())
+    })
+}
+
 // On its own window station, so the clipboard of the user stays untouched.
 #[test]
 #[ignore]

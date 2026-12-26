@@ -3,13 +3,13 @@
 use crate::{
     icons::{self, Shape},
     places,
-    preview::image,
+    preview::{image, svg},
     shell::Com,
 };
 use std::{
     collections::VecDeque,
     path::Path,
-    sync::{Arc, Condvar, Mutex, mpsc::Sender},
+    sync::{Condvar, Mutex, mpsc::Sender},
 };
 use windows::{
     Win32::{
@@ -30,11 +30,13 @@ pub enum Need {
     Thumbnail(i32),
     Icon(i32),
     Length,
+    Metadata,
 }
 // The time of the last change makes an edited file a different key.
 pub type Key = (String, u64, Need);
 
 pub struct Picture {
+    pub info: String,
     pub bitmap: HBITMAP,
     pub width: i32,
     pub height: i32,
@@ -57,6 +59,7 @@ impl Picture {
         let mut bits = std::ptr::null_mut();
         let bitmap = unsafe { CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)? };
         let picture = Self {
+            info: String::new(),
             bitmap,
             width,
             height,
@@ -79,85 +82,100 @@ pub enum Found {
     Picture(Picture),
     Shape(Shape),
     Length(u64),
+    Metadata(String),
     Nothing,
 }
 
+// A single bounded worker count for all panels. Cancelling one panel never drops
+// requests belonging to a neighbour.
+#[derive(Clone)]
+struct Destination {
+    window: usize,
+    message: u32,
+    done: Sender<(Key, Found)>,
+}
+type Request = (Key, Destination);
 #[derive(Default)]
 struct Asked {
-    now: VecDeque<Key>,
-    // Photos shown without Windows, for its own store of thumbnails.
-    later: VecDeque<Key>,
-    over: bool,
+    now: VecDeque<Request>,
+    later: VecDeque<Request>,
 }
-type Queue = Arc<(Mutex<Asked>, Condvar)>;
-pub struct Pool(Queue);
+type Queue = (Mutex<Asked>, Condvar);
+static QUEUE: std::sync::LazyLock<Queue> = std::sync::LazyLock::new(Default::default);
+static START: std::sync::Once = std::sync::Once::new();
+pub struct Pool(Destination);
 
+fn worker(background: bool) {
+    let _com = Com::new();
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
+    loop {
+        let ((key, dest), later) = {
+            let mut jobs = QUEUE.0.lock().unwrap();
+            loop {
+                if let Some(job) = jobs.now.pop_back() {
+                    break (job, false);
+                }
+                if background && let Some(job) = jobs.later.pop_front() {
+                    break (job, true);
+                }
+                jobs = QUEUE.1.wait(jobs).unwrap();
+            }
+        };
+        if later {
+            let _ = stored(&key, SIIGBF_RESIZETOFIT);
+            continue;
+        }
+        let (found, own) = find(&key);
+        if own {
+            QUEUE
+                .0
+                .lock()
+                .unwrap()
+                .later
+                .push_back((key.clone(), dest.clone()));
+            QUEUE.1.notify_all();
+        }
+        if dest.done.send((key, found)).is_ok() {
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(dest.window as *mut _)),
+                    dest.message,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        }
+    }
+}
 impl Pool {
     pub fn new(window: HWND, message: u32, done: Sender<(Key, Found)>) -> Self {
-        let queue = Queue::default();
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-        for thread in 0..threads.clamp(2, 16) {
-            let (queue, done, window) = (queue.clone(), done.clone(), window.0 as usize);
-            std::thread::spawn(move || {
-                let _com = Com::new();
-                unsafe {
-                    // All of them together must not slow down the window.
-                    let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-                }
-                while let Some((key, shown)) = next(&queue, thread == 0) {
-                    if shown {
-                        let _ = stored(&key, SIIGBF_RESIZETOFIT);
-                        continue;
-                    }
-                    let (found, own) = find(&key);
-                    if own {
-                        queue.0.lock().unwrap().later.push_back(key.clone());
-                        queue.1.notify_all();
-                    }
-                    if done.send((key, found)).is_err() {
-                        break;
-                    }
-                    unsafe {
-                        let window = Some(HWND(window as *mut _));
-                        let _ = PostMessageW(window, message, WPARAM(0), LPARAM(0));
-                    }
-                }
-            });
-        }
-        Self(queue)
+        Self(Destination {
+            window: window.0 as usize,
+            message,
+            done,
+        })
     }
     pub fn ask(&self, key: Key) {
-        self.0.0.lock().unwrap().now.push_back(key);
-        // The one that wakes up could be busy with work for later.
-        self.0.1.notify_all();
+        START.call_once(|| {
+            let count = std::thread::available_parallelism().map_or(4, |n| n.get());
+            for i in 0..count.clamp(2, 16) {
+                std::thread::spawn(move || worker(i == 0));
+            }
+        });
+        QUEUE.0.lock().unwrap().now.push_back((key, self.0.clone()));
+        QUEUE.1.notify_one();
     }
     pub fn forget(&self) {
-        let mut asked = self.0.0.lock().unwrap();
-        asked.now.clear();
-        asked.later.clear();
+        let mut jobs = QUEUE.0.lock().unwrap();
+        jobs.now.retain(|(_, dest)| dest.window != self.0.window);
+        jobs.later.retain(|(_, dest)| dest.window != self.0.window);
     }
 }
 impl Drop for Pool {
     fn drop(&mut self) {
-        self.0.0.lock().unwrap().over = true;
-        self.0.1.notify_all();
-    }
-}
-
-// Only one thread works for later, so the others can answer at once.
-fn next((lock, signal): &(Mutex<Asked>, Condvar), patient: bool) -> Option<(Key, bool)> {
-    let mut asked = lock.lock().unwrap();
-    loop {
-        if asked.over {
-            return None;
-        }
-        if let Some(key) = asked.now.pop_back() {
-            return Some((key, false));
-        }
-        if patient && let Some(key) = asked.later.pop_front() {
-            return Some((key, true));
-        }
-        asked = signal.wait(asked).unwrap();
+        self.forget();
     }
 }
 
@@ -171,6 +189,40 @@ fn stored((path, _, need): &Key, how: SIIGBF) -> Result<HBITMAP> {
     }
 }
 
+pub(crate) fn metadata(path: &str) -> Result<String> {
+    if photo(path)
+        && let Ok(size) = imagesize::size(path)
+    {
+        return Ok(format!("{}×{}", size.width, size.height));
+    }
+    use windows::Win32::Storage::EnhancedStorage::*;
+    unsafe {
+        let store = SHGetPropertyStoreFromParsingName::<_, _, IPropertyStore>(
+            &HSTRING::from(path),
+            None,
+            GPS_DEFAULT,
+        )?;
+        let value = |k: &PROPERTYKEY| PropVariantToUInt64(&store.GetValue(k)?);
+        let video = matches!(
+            path.rsplit('.')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .as_str(),
+            "mp4" | "m4v" | "avi" | "mov" | "wmv" | "webm" | "mkv"
+        );
+        let (x, y) = if video {
+            (PKEY_Video_FrameWidth, PKEY_Video_FrameHeight)
+        } else {
+            (PKEY_Image_HorizontalSize, PKEY_Image_VerticalSize)
+        };
+        let mut label = format!("{}×{}", value(&x)?, value(&y)?);
+        if video && let Ok(t) = value(&PKEY_Media_Duration) {
+            label.push_str(&format!(" · {}", crate::disk::length(t)));
+        }
+        Ok(label)
+    }
+}
 fn photo(path: &str) -> bool {
     let end = path.rsplit('.').next().unwrap_or_default();
     ["jpg", "jpeg", "png"]
@@ -183,6 +235,21 @@ fn find(key: &Key) -> (Found, bool) {
     let Need::Thumbnail(size) = key.2 else {
         return (detail(key), false);
     };
+    if Path::new(&key.0)
+        .extension()
+        .is_some_and(|end| end.eq_ignore_ascii_case("svg"))
+    {
+        return (
+            svg::read(&key.0, SIZE { cx: size, cy: size }).map_or(
+                Found::Nothing,
+                |(mut picture, w, h)| {
+                    picture.info = format!("{w}×{h}");
+                    Found::Picture(picture)
+                },
+            ),
+            false,
+        );
+    }
     if photo(&key.0) {
         // Windows unpacks a whole photo first. Ours is read small from the start.
         let ready = stored(
@@ -196,7 +263,8 @@ fn find(key: &Key) -> (Found, bool) {
         if let Some(picture) = ready.filter(|p| p.width.max(p.height) >= size) {
             return (Found::Picture(picture), false);
         }
-        if let Ok((picture, w, h)) = image::small(&key.0, SIZE { cx: size, cy: size }) {
+        if let Ok((mut picture, w, h)) = image::small(&key.0, SIZE { cx: size, cy: size }) {
+            picture.info = format!("{w}×{h}");
             let larger = w.max(h) > size as u32;
             return (Found::Picture(picture), larger || !known);
         }
@@ -226,6 +294,7 @@ fn detail((path, _, need): &Key) -> Found {
                 let end = real.rsplit('.').next().unwrap_or_default().to_lowercase();
                 icons::known(&end).map_or(Found::Nothing, |(shape, _)| Found::Shape(shape))
             }
+            Need::Metadata => metadata(path).map_or(Found::Nothing, Found::Metadata),
             Need::Length => {
                 SHGetPropertyStoreFromParsingName::<_, _, IPropertyStore>(&wide, None, GPS_DEFAULT)
                     .and_then(|store| store.GetValue(&PKEY_Media_Duration))
@@ -265,6 +334,7 @@ pub fn picture(bitmap: HBITMAP, straight: bool) -> Picture {
         }
     }
     Picture {
+        info: String::new(),
         bitmap,
         width: info.bmWidth,
         height: info.bmHeight,
@@ -320,6 +390,11 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join("Logo.png").display().to_string();
         png(&path, 600, 300).unwrap();
+        let start = std::time::Instant::now();
+        for _ in 0..50 {
+            assert_eq!(metadata(&path).unwrap(), "600×300");
+        }
+        println!("50 PNG metadata reads: {:?}", start.elapsed());
         let ask = |size| (path.clone(), 0, Need::Thumbnail(size));
         // Windows keeps a copy for 96 pixels, then larger icons are shown.
         drop(picture(stored(&ask(96), SIIGBF_RESIZETOFIT).unwrap(), true));
@@ -336,5 +411,22 @@ mod tests {
             assert_eq!(wrong, 0, "colours brighter than alpha at {size}");
         }
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    #[ignore = "wymaga EXPLORER_TEST_ROOT z test_workspace.ps1"]
+    fn svg_thumbnail() {
+        let root = std::env::var("EXPLORER_TEST_ROOT").unwrap();
+        let path = Path::new(&root).join("Miniatura.svg");
+        std::fs::write(&path, br##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><rect x="100" width="100" height="100" fill="#245ac8"/></svg>"##).unwrap();
+        let key = (path.display().to_string(), 0, Need::Thumbnail(144));
+        let (Found::Picture(found), _) = find(&key) else {
+            panic!("brak miniatury SVG");
+        };
+        assert_eq!((found.width, found.height), (144, 72));
+        assert!(found.alpha);
+        let dots = pixels(&found);
+        assert_eq!(dots[0][3], 0);
+        assert_eq!(dots[143][3], 255);
     }
 }
