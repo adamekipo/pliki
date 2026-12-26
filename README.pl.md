@@ -2,6 +2,8 @@
 
 Szybki eksplorator plików dla Windows, napisany w Rust. Działa bez uprawnień administratora i bez łączenia się z internetem.
 
+Aktualne wydanie: **0.15.0**. Dodaje szybką półkę plików, wyszukiwanie po nazwie, ranking największych plików, podgląd hurtowej zmiany nazw, konwersję obrazów i zapisywanie PNG ze schowka. Te funkcje działają w Ruście bez uruchamiania Tools.exe ani WinForms.
+
 ### [⬇ Pobierz instalator dla Windows (64-bit)](https://github.com/adamekipo/pliki/releases/latest/download/Pliki-instalator-x64.exe)
 
 [English description](README.md)
@@ -16,7 +18,7 @@ https://github.com/user-attachments/assets/ef421dd5-d038-4d5d-b435-1b9c2d6be7f6
 
 ## Pomiary wobec Eksploratora Windows
 
-Pliki 0.13.4 i Eksplorator Windows na tym samym laptopie i tych samych folderach, zmierzone 25 grudnia 2026. Każdy czas to mediana z trzech do sześciu prób.
+Poniższa tabela porównuje Pliki 0.13.4 z Eksploratorem Windows na tym samym laptopie i tych samych folderach, 25 grudnia 2026. Aktualne wydanie to 0.15.0. Każdy czas to mediana z trzech do sześciu prób.
 
 | Zadanie | Eksplorator Windows | Pliki |
 |---|---|---|
@@ -91,6 +93,7 @@ Kopiowanie, wycinanie, wklejanie, przeciąganie, zmiana nazwy pod F2, cofanie po
 - **Samo czyta zdjęcia.** Jeśli zdjęcie ma w środku małą kopię, program pokazuje ją. Jeśli nie, zmniejsza zdjęcie już przy odczycie. Panele w jednym oknie współdzielą pamięć miniatur i pulę wątków.
 - **Ikony są gotowe w pamięci.** Eksplorator pyta inne programy o ikony i znaczniki. Pliki rysują własny zestaw.
 - **Okno pojawia się od razu.** Sama animacja Windows trwa ok. ćwierć sekundy.
+- **Wspólna praca.** Panele współdzielą miniatury i pulę wątków, a 7-Zip, FFmpeg i FFprobe uruchamiają się dopiero wtedy, gdy są potrzebne.
 
 ## Instalacja
 

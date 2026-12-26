@@ -2,6 +2,8 @@
 
 A fast file explorer for Windows, written in Rust. Runs without administrator rights or an internet connection.
 
+Current release: **0.15.0**. It adds a fast file shelf, filename search, a largest-files ranking, batch rename preview, image conversion and clipboard PNG saving. These operations run in Rust without starting Tools.exe or WinForms.
+
 ### [⬇ Download the installer for Windows (64-bit)](https://github.com/adamekipo/pliki/releases/latest/download/Pliki-instalator-x64.exe)
 
 [Opis po polsku](README.pl.md)
@@ -24,7 +26,7 @@ https://github.com/user-attachments/assets/d3662967-1f23-4128-8649-2e81ca8f786b
 
 ## Measured against Windows Explorer
 
-Pliki 0.13.4 and Windows Explorer on the same laptop with the same folders, measured on 25 December 2026. Each time is the median of three to six runs.
+This benchmark compares Pliki 0.13.4 with Windows Explorer on the same laptop and folders, measured on 25 December 2026. The current release is 0.15.0. Each time is the median of three to six runs.
 
 | Task | Windows Explorer | Pliki |
 |---|---|---|
@@ -93,12 +95,13 @@ Copy, cut, paste, drag and drop, rename with F2, undo with Ctrl+Z, the Recycle B
 
 ## Where the speed comes from
 
-- **Background loading.** Pliki reads directories, loads thumbnails and sorts large folders on background threads.
+- **Background loading.** Pliki reads directories, loads thumbnails, sorts large folders and searches the local index on background threads.
 - **It draws what you can see.** In a folder with 5,000 files that is about 25 rows. The list, the tree, the icons and the rename field are drawn by Pliki, not by Windows controls.
 - **It copies files itself.** Four threads copy at the same time, without a separate round of shell calls for each file. Name conflicts, locked files, system folders and network drives go to Windows, which asks its usual questions.
 - **It reads photos itself.** If a photo has a small copy inside, Pliki shows that one. If not, it scales the photo down while reading it. Panes in a window share a thumbnail cache and worker pool.
 - **Icons are ready in memory.** Windows Explorer asks other programs for icons and overlays. Pliki draws its own set.
 - **No fade when a window opens.** The Windows animation alone takes about a quarter of a second.
+- **Shared work.** Panes share thumbnails and worker threads; 7-Zip, FFmpeg and FFprobe start only when a feature needs them.
 
 ## Install
 
