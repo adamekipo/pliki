@@ -24,36 +24,25 @@ One measured run of each program, side by side and in real time, recorded with t
 
 https://github.com/user-attachments/assets/d3662967-1f23-4128-8649-2e81ca8f786b
 
-## Measured against Windows Explorer
+## Current benchmark: Pliki 0.15.0
 
-This benchmark compares Pliki 0.13.4 with Windows Explorer on the same laptop and folders, measured on 25 December 2026. The current release is 0.15.0. Each time is the median of three to six runs.
+Fresh release-mode measurements on a generated test folder with 5,000 files. Each operation was repeated seven times; values below are medians, with the largest observed value in parentheses. The benchmark measures the application directly and does not reuse older Explorer timings.
 
-| Task | Windows Explorer | Pliki |
-|---|---|---|
-| Copy a folder with 5,000 documents (205 MB) | 34 s | **2.2 s** |
-| Move 5,000 files to another folder | 50 s | **3.7 s** |
-| Open a folder with 5,000 files | 0.37 s | **0.05 s** |
-| Open a folder with 9,000 folders | 0.31 s | **0.05 s** |
-| Fill the screen with thumbnails of 12-megapixel photos | 2.2 s | **0.45 s** |
-| Open a new window in a folder with 5,000 files | 1.4 s | **0.29 s** |
+| Task | Pliki 0.15.0 |
+|---|---:|
+| Start to first view | **168.1 ms** |
+| Open the 5,000-file folder | **11.0 ms** (17.3 ms) |
+| List ready after opening | **11.8 ms** (439.6 ms) |
+| Largest UI-thread block while opening | **8.9 ms** |
 
-![Bar chart of the same six results](docs/obrazy/porownanie.png)
-
-These are screenshots from the measurements. Each column shows both programs at the same moment after the command.
-
-![Opening a folder with photos: Pliki shows all thumbnails after 0.5 s, Windows Explorer after 2.3 s](docs/obrazy/pomiar-zdjecia.png)
-
-![Opening 5,000 files: Pliki shows the list after 0.06 s, Windows Explorer after 0.4 s](docs/obrazy/pomiar-folder.png)
+![Pliki 0.15.0 opening a generated folder with 5,000 files](docs/obrazy/pomiar-folder.png)
 
 <details>
-<summary>How the tests were done</summary>
+<summary>How the benchmark was done</summary>
 
-- **Conditions:** the same laptop with Windows 10, Microsoft Defender on for both programs.
-- **Opening and thumbnails:** a separate program sent the command, read the screen up to 60 times a second and noted when the picture stopped changing.
-- **Copying and moving:** the time from Ctrl+V until the last file was in the target folder. Nothing was recorded on screen, because recording slows Windows Explorer down.
-- **Order:** the two programs took turns, so neither always had the warm disk cache.
-- **Photos:** each run got a new folder with 120 photos, so no thumbnails were stored from an earlier run.
-- **Moving:** both folders were on the same drive.
+- **Conditions:** Windows 10, release build, generated workspace from `tools/test_workspace.ps1 -Large`.
+- **Opening:** the Rust smoke benchmark opened the folder seven times and reported medians and maxima.
+- **Scope:** these are Pliki timings, not a new Windows Explorer comparison.
 
 Your times will differ with the drive, the number of files and the antivirus program.
 

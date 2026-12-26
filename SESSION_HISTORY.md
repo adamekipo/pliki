@@ -5,6 +5,14 @@ Na starcie sesji czytaj tylko dwa pierwsze wpisy (pierwsze dwa nagłówki `##`);
 
 <!-- wpisy: najnowsze u góry -->
 
+## 2026-12-26 14:42 +0100 — Codex
+<!-- session-id: 2225bedf-3d1a-41f2-adcc-b769abe99e99 -->
+- Cel: Odświeżenie benchmarków i danych na GitHubie dla 0.15.0
+- Rezultat: Wykonano świeży benchmark release na wygenerowanym folderze 5000 plików, zaktualizowano oba README i zrzut pomiarowy.
+- Zmiany: README.md, README.pl.md, docs/obrazy/pomiar-folder.png, PROJECT_STATE.md, SESSION_HISTORY.md
+- Weryfikacja: window_tests.ps1 visible,speed,thumbnails: kod 0; smoke::speed: 1 passed; screenshot.ps1: kod 0
+- Otwarte / następny krok: Brak; stare obrazy pomiarów nie są już używane przez README.
+
 ## 2026-12-26 14:13 +0100 — Codex
 <!-- session-id: 0a2420be-7547-4b8e-85fd-ac3b0398e2d0 -->
 - Cel: Aktualizacja opisów i ekranów na GitHubie

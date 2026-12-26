@@ -16,38 +16,25 @@ Najpierw krótkie anime o czekaniu na kopiowanie, potem pomiar. Po jednym zmierz
 
 https://github.com/user-attachments/assets/ef421dd5-d038-4d5d-b435-1b9c2d6be7f6
 
-## Pomiary wobec Eksploratora Windows
+## Aktualny benchmark: Pliki 0.15.0
 
-Poniższa tabela porównuje Pliki 0.13.4 z Eksploratorem Windows na tym samym laptopie i tych samych folderach, 25 grudnia 2026. Aktualne wydanie to 0.15.0. Każdy czas to mediana z trzech do sześciu prób.
+Świeże pomiary release na wygenerowanym folderze z 5000 plików. Każdą operację wykonano siedem razy; poniżej podaję medianę oraz największy zaobserwowany wynik w nawiasie. Benchmark mierzy bezpośrednio aplikację i nie używa dawnych czasów Eksploratora.
 
-| Zadanie | Eksplorator Windows | Pliki |
-|---|---|---|
-| Skopiowanie folderu z 5000 dokumentów (205 MB) | 34 s | **2,2 s** |
-| Przeniesienie 5000 plików do innego folderu | 50 s | **3,7 s** |
-| Otwarcie folderu z 5000 plików | 0,37 s | **0,05 s** |
-| Otwarcie folderu z 9000 folderów | 0,31 s | **0,05 s** |
-| Wypełnienie ekranu miniaturami zdjęć 12 Mpix | 2,2 s | **0,45 s** |
-| Nowe okno w folderze z 5000 plików | 1,4 s | **0,29 s** |
+| Zadanie | Pliki 0.15.0 |
+|---|---:|
+| Start do pierwszego widoku | **168,1 ms** |
+| Otwarcie folderu z 5000 plików | **11,0 ms** (17,3 ms) |
+| Gotowa lista po otwarciu | **11,8 ms** (439,6 ms) |
+| Najdłuższa blokada wątku UI przy otwieraniu | **8,9 ms** |
 
-![Wykres słupkowy tych sześciu wyników](docs/obrazy/porownanie.pl.png)
-
-To zrzuty ekranu z pomiarów. Każda kolumna pokazuje oba programy w tej samej chwili po wysłaniu polecenia.
-
-![Otwarcie folderu ze zdjęciami: Pliki pokazują wszystkie miniatury po 0,5 s, Eksplorator Windows po 2,3 s](docs/obrazy/pomiar-zdjecia.pl.png)
-
-![Otwarcie 5000 plików: Pliki pokazują listę po 0,06 s, Eksplorator Windows po 0,4 s](docs/obrazy/pomiar-folder.pl.png)
+![Pliki 0.15.0 otwierają wygenerowany folder z 5000 plików](docs/obrazy/pomiar-folder.png)
 
 <details>
-<summary>Jak robiliśmy testy</summary>
+<summary>Jak wykonano benchmark</summary>
 
-- **Warunki:** ten sam laptop z Windows 10, Microsoft Defender włączony dla obu programów.
-- **Otwieranie i miniatury:** osobny program wysyłał polecenie, odczytywał ekran do 60 razy na sekundę i zapisywał, kiedy obraz przestał się zmieniać.
-- **Kopiowanie i przenoszenie:** czas od Ctrl+V do chwili, gdy ostatni plik był w folderze docelowym. Bez nagrywania ekranu, bo nagrywanie spowalnia Eksplorator.
-- **Kolejność:** programy działały na zmianę, żeby żaden nie miał zawsze rozgrzanej pamięci dysku.
-- **Zdjęcia:** każda próba dostała nowy folder ze 120 zdjęciami, więc żadne miniatury nie były zapisane wcześniej.
-- **Przenoszenie:** oba foldery leżały na tym samym dysku.
-
-U Ciebie czasy będą inne. Zależą od dysku, liczby plików i programu antywirusowego.
+- **Warunki:** Windows 10, kompilacja release, wygenerowany workspace z `tools/test_workspace.ps1 -Large`.
+- **Otwieranie:** benchmark Rust otwierał folder siedem razy i podawał mediany oraz maksima.
+- **Zakres:** to czasy Plików, bez nowego porównania z Eksploratorem Windows.
 
 </details>
 
