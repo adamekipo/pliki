@@ -1,4 +1,5 @@
 // Programs with AI agents that can open the current folder.
+mod antigravity;
 mod chooser;
 
 use crate::{App, shell};
@@ -19,6 +20,7 @@ enum Way {
     Link(&'static str),
     // The folder is an argument of the program that opens links of this kind.
     Program,
+    Project,
 }
 struct Agent {
     name: &'static str,
@@ -27,24 +29,30 @@ struct Agent {
     scheme: &'static str,
     way: Way,
 }
-const AGENTS: [Agent; 4] = [
+const AGENTS: [Agent; 5] = [
     Agent {
         name: "Claude",
-        note: "tryb Work",
+        note: "Code",
+        scheme: "claude",
+        way: Way::Link("claude://code/new?folder="),
+    },
+    Agent {
+        name: "Claude",
+        note: "Cowork",
         scheme: "claude",
         way: Way::Link("claude://cowork/new?folder="),
     },
     Agent {
-        name: "Codex",
-        note: "ChatGPT",
+        name: "ChatGPT",
+        note: "Work",
         scheme: "codex",
-        way: Way::Link("codex://threads/new?path="),
+        way: Way::Link("codex://threads/new?mode=work&path="),
     },
     Agent {
         name: "Antigravity",
         note: "",
         scheme: "antigravity",
-        way: Way::Program,
+        way: Way::Project,
     },
     Agent {
         name: "Antigravity IDE",
@@ -93,18 +101,34 @@ fn link(start: &str, dir: &str) -> String {
     }
     link
 }
+#[derive(Clone, Debug)]
+enum Target {
+    Launch(String, String),
+    Antigravity(String),
+}
+
+impl Target {
+    fn resolve(self) -> Option<(String, String)> {
+        match self {
+            Self::Launch(file, args) => Some((file, args)),
+            Self::Antigravity(dir) => Some((antigravity::open(&dir)?, String::new())),
+        }
+    }
+}
+
 impl Agent {
     // The file to start and its arguments, when the program is installed.
-    fn command(&self, dir: &str) -> Option<(String, String)> {
+    fn command(&self, dir: &str) -> Option<Target> {
         value(self.scheme, w!("URL Protocol"))?;
         match self.way {
-            Way::Link(start) => Some((link(start, dir), String::new())),
+            Way::Link(start) => Some(Target::Launch(link(start, dir), String::new())),
+            Way::Project => Some(Target::Antigravity(dir.into())),
             Way::Program => {
                 let command = value(&format!(r"{}\shell\open\command", self.scheme), w!(""))?;
                 let program = program_of(&command)?;
                 std::path::Path::new(program)
                     .is_file()
-                    .then(|| (program.into(), quoted(dir)))
+                    .then(|| Target::Launch(program.into(), quoted(dir)))
             }
         }
     }
@@ -116,18 +140,15 @@ pub struct Found {
     pub name: &'static str,
     pub note: &'static str,
     pub scheme: &'static str,
-    pub file: String,
-    pub args: String,
+    target: Target,
 }
 fn installed(dir: &str) -> Vec<Found> {
     let found = |agent: &Agent| {
-        let (file, args) = agent.command(dir)?;
         Some(Found {
             name: agent.name,
             note: agent.note,
             scheme: agent.scheme,
-            file,
-            args,
+            target: agent.command(dir)?,
         })
     };
     AGENTS.iter().filter_map(found).collect()
@@ -347,7 +368,7 @@ impl App {
                     MessageBoxW(
                         Some(self.hwnd),
                         w!(
-                            "Nie znaleziono aplikacji Claude, Codex ani Antigravity.\n\nZainstaluj jedną z nich, a ten przycisk otworzy w niej bieżący folder."
+                            "Nie znaleziono aplikacji Claude, ChatGPT ani Antigravity.\n\nZainstaluj jedną z nich, a ten przycisk otworzy w niej bieżący folder."
                         ),
                         w!("Pliki"),
                         MB_OK | MB_ICONINFORMATION,
@@ -364,13 +385,34 @@ impl App {
     }
     fn start_agent(&self, agent: Found) {
         #[cfg(test)]
-        self.agents.started.replace(Some(agent.file + &agent.args));
+        {
+            self.agents
+                .started
+                .replace(agent.target.resolve().map(|(file, args)| file + &args));
+        }
         #[cfg(not(test))]
         {
             let window = self.hwnd.0 as usize;
             std::thread::spawn(move || {
                 let _com = shell::Com::new();
-                crate::launch(HWND(window as *mut _), &agent.file, &agent.args, "");
+                let hwnd = HWND(window as *mut _);
+                if let Some((file, args)) = agent.target.resolve() {
+                    crate::launch(hwnd, &file, &args, "");
+                } else {
+                    let answer = unsafe {
+                        MessageBoxW(
+                            Some(hwnd),
+                            w!(
+                                "Nie udało się wskazać jednego projektu dla tego folderu. W Antigravity dodaj folder do projektu lub wybierz projekt ręcznie.\n\nOtworzyć Antigravity?"
+                            ),
+                            w!("Pliki — Antigravity"),
+                            MB_YESNO | MB_ICONINFORMATION,
+                        )
+                    };
+                    if answer == IDYES {
+                        crate::launch(hwnd, "antigravity://open", "", "");
+                    }
+                }
             });
         }
     }
@@ -379,8 +421,11 @@ impl App {
 #[test]
 fn folders_reach_the_programs_whole() {
     assert_eq!(
-        link("codex://threads/new?path=", r"C:\Zdjęcia & #1+2 100%"),
-        "codex://threads/new?path=C%3A%5CZdj%C4%99cia%20%26%20%231%2B2%20100%25"
+        link(
+            "codex://threads/new?mode=work&path=",
+            r"C:\Zdjęcia & #1+2 100%"
+        ),
+        "codex://threads/new?mode=work&path=C%3A%5CZdj%C4%99cia%20%26%20%231%2B2%20100%25"
     );
     assert_eq!(quoted(r"C:\Dwa słowa"), r#""C:\Dwa słowa""#);
     assert_eq!(quoted(r"C:\"), r#""C:\\""#);
@@ -415,8 +460,7 @@ impl App {
             name,
             note: "",
             scheme: name,
-            file: name.to_string(),
-            args: String::new(),
+            target: Target::Launch(name.to_string(), String::new()),
         };
         self.show_chooser(button, files.iter().map(row).collect());
     }

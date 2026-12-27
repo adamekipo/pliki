@@ -2,7 +2,7 @@
 
 A fast file explorer for Windows, written in Rust. Runs without administrator rights or an internet connection.
 
-Current release: **0.15.0**. It adds a fast file shelf, filename search, a largest-files ranking, batch rename preview, image conversion and clipboard PNG saving. These operations run in Rust without starting Tools.exe or WinForms.
+Current release: **0.15.1**. The robot button opens the current folder in Claude Code, Claude Cowork, ChatGPT Work or Antigravity IDE. It opens saved Antigravity projects and creates a project entry for a new folder. The performance improvements from 0.15.0 remain available.
 
 ### [⬇ Download the installer for Windows (64-bit)](https://github.com/adamekipo/pliki/releases/latest/download/Pliki-instalator-x64.exe)
 

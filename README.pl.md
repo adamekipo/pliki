@@ -2,7 +2,7 @@
 
 Szybki eksplorator plików dla Windows, napisany w Rust. Działa bez uprawnień administratora i bez łączenia się z internetem.
 
-Aktualne wydanie: **0.15.0**. Dodaje szybką półkę plików, wyszukiwanie po nazwie, ranking największych plików, podgląd hurtowej zmiany nazw, konwersję obrazów i zapisywanie PNG ze schowka. Te funkcje działają w Ruście bez uruchamiania Tools.exe ani WinForms.
+Aktualne wydanie: **0.15.1**. Przycisk robota otwiera bieżący folder w Claude Code, Claude Cowork, ChatGPT Work lub Antigravity IDE. Otwiera zapisane projekty Antigravity i tworzy wpis projektu dla nowego folderu. Usprawnienia wydajności z 0.15.0 pozostają dostępne.
 
 ### [⬇ Pobierz instalator dla Windows (64-bit)](https://github.com/adamekipo/pliki/releases/latest/download/Pliki-instalator-x64.exe)
 
